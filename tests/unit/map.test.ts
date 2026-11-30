@@ -1,7 +1,7 @@
 // M4 pure logic: the cost rule (320/day, 9,920/month; spec §7.1), route progress (§7.4), Maps URLs (§7.3).
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mapsAppSchemeUrl, mapsNavigateUrl, withRecentDestination } from '../../src/apps/map/navigate';
-import { aheadBearing, haversine, progress, projectNear, projectOnPath } from '../../src/apps/map/routeMath';
+import { REROUTE, aheadBearing, haversine, offStretch, progress, projectNear, projectOnPath, rerouteCheck } from '../../src/apps/map/routeMath';
 import { MONTHLY_CAPS, allowedToday, canSpend, daysLeftInMonth, pacificDay, pacificMonth, useMapUsage, usedThisMonth } from '../../src/apps/map/usage';
 import {
   NOT_DRIVEN,
@@ -104,6 +104,56 @@ describe('route overview geometry', () => {
 
   it('more than 200 m from the line is off route', () => {
     expect(progress({ lat: 13.8, lng: 100.51 }, [A, B], 12000, 1).offRoute).toBe(true);
+  });
+});
+
+describe('leaving the route (user 2026-11-30: re-routing took too long)', () => {
+  // Straight north 2 km, then back south 1 km a little to the east (a later part passing close by).
+  const S = { lat: 13.75, lng: 100.5 };
+  const N = { lat: 13.768, lng: 100.5 };
+  const E = { lat: 13.768, lng: 100.501 };
+  const back = { lat: 13.759, lng: 100.501 };
+  const path = [S, N, E, back];
+  const base = { off: 0, accuracy: 10, at: 100_000, since: null, now: 100_000, computedAt: 0, fromStart: 1000, recent: [] as number[] };
+
+  it('off the stretch around the car, even near a later part of the route', () => {
+    // 100 m west of the line, 500 m up: off.
+    const p = { lat: 13.7545, lng: 100.4991 };
+    expect(offStretch(p, path, 500)).toBeGreaterThan(90);
+    // On the later southbound part (≈ 108 m east of the first), but the car is only 500 m along: still off by > 100 m.
+    const q = { lat: 13.762, lng: 100.501 };
+    expect(projectOnPath(q, path).off).toBeLessThan(5);
+    expect(offStretch(q, path, 500)).toBeGreaterThan(100);
+    // No place on the route yet: the whole route.
+    expect(offStretch(q, path, null)).toBeLessThan(5);
+  });
+
+  it('more than 50 m (+ GPS uncertainty) for 3 s: a new route, at most every 20 s', () => {
+    // On the route: nothing, and the clock resets.
+    expect(rerouteCheck({ ...base, off: 40, since: 90_000 })).toEqual({ since: null, go: false });
+    // 70 m off with a 10 m fix (limit 60 m): starts the clock, then goes after 3 s.
+    const first = rerouteCheck({ ...base, off: 70 });
+    expect(first).toEqual({ since: 100_000, go: false });
+    expect(rerouteCheck({ ...base, off: 70, since: first.since, at: 102_000 }).go).toBe(false);
+    expect(rerouteCheck({ ...base, off: 70, since: first.since, at: 103_000, now: 103_000 })).toEqual({ since: null, go: true });
+    // A vague 40 m fix: 90 m limit.
+    expect(rerouteCheck({ ...base, off: 80, accuracy: 40 }).since).toBeNull();
+    // Vaguer than 100 m: not judged (the clock keeps what it had).
+    expect(rerouteCheck({ ...base, off: 500, accuracy: 150, since: 99_000 })).toEqual({ since: 99_000, go: false });
+    // Less than 20 s since the last route: wait.
+    const held = { ...base, off: 70, since: 90_000 };
+    expect(rerouteCheck({ ...held, computedAt: 85_000 }).go).toBe(false);
+    expect(rerouteCheck({ ...held, computedAt: 100_000 - REROUTE.minGapMs }).go).toBe(true);
+  });
+
+  it('no new route near where the line starts (parked off the road), and once a minute after 3 in 5 min', () => {
+    const held = { ...base, off: 120, since: 90_000 };
+    expect(rerouteCheck({ ...held, fromStart: 80 }).go).toBe(false);
+    const busy = [10_000, 40_000, 70_000];
+    expect(rerouteCheck({ ...held, recent: busy, computedAt: 70_000 }).go).toBe(false);
+    expect(rerouteCheck({ ...held, recent: busy, computedAt: 100_000 - REROUTE.busyGapMs }).go).toBe(true);
+    // Older than 5 minutes don't count.
+    expect(rerouteCheck({ ...held, now: 400_000, at: 400_000, since: 390_000, recent: busy, computedAt: 379_000 }).go).toBe(true);
   });
 });
 

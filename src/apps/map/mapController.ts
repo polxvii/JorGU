@@ -8,7 +8,7 @@ import { DEFAULT_CENTER, MAP_ID, mapsConfigured } from './config';
 import { type Position, useGeo } from './geo';
 import { type GMap, type GMarker, type GLayer, type GPolyline, type MapsLibs, loadMaps, onMapsAuthFailure } from './mapsLoader';
 import { type Driven, NOT_DRIVEN, type TrafficSection, carryDriven, mergeAhead, routeFrom, sectionPlan, sectionsFromLegs, slowStretches } from './routeTraffic';
-import { AHEAD_M, OFF_ROUTE_M, RECOMPUTE_MIN_MS, type LL, aheadBearing, bearing, cameraCenter, haversine, progress, projectNear, projectOnPath, turn } from './routeMath';
+import { AHEAD_M, OFF_ROUTE_M, RECOMPUTE_MIN_MS, REROUTE, type LL, aheadBearing, bearing, cameraCenter, haversine, offStretch, projectNear, projectOnPath, rerouteCheck, turn } from './routeMath';
 import { canSpend, useMapUsage } from './usage';
 
 export type MapMode = 'js' | 'embed' | 'none';
@@ -682,13 +682,32 @@ export function endRoute(): void {
   if (map && pos && useSettings.getState().map.follow) follow(pos, true);
 }
 
-/** > 200 m off the line: recompute, at most once a minute (§7.4). */
+/** When the car first looked off the route (null: on it), and when new routes were asked for after leaving it. */
+let offSince: number | null = null;
+let reroutes: number[] = [];
+
+/** Off the route for a few seconds: a new route from the car (rules and limits: REROUTE in routeMath.ts, §7.4). */
 function checkRoute(pos: Position): void {
   const r = useMapUi.getState().route;
-  if (!r || r.viaEmbed || r.status !== 'ready' || r.path.length < 2 || useMapUi.getState().mode !== 'js') return;
-  if (progress(pos, r.path, r.distanceMeters, r.durationMillis).offRoute && Date.now() - r.computedAt >= RECOMPUTE_MIN_MS) {
-    void computeRoute(r.destination);
+  if (!r || r.viaEmbed || r.status !== 'ready' || r.path.length < 2 || useMapUi.getState().mode !== 'js') {
+    offSince = null;
+    return;
   }
+  const now = Date.now();
+  const c = rerouteCheck({
+    off: offStretch(pos, r.path, r.along),
+    accuracy: pos.accuracy,
+    at: pos.at,
+    since: offSince,
+    now,
+    computedAt: r.computedAt,
+    fromStart: haversine(pos, r.path[0]),
+    recent: reroutes,
+  });
+  offSince = c.since;
+  if (!c.go) return;
+  reroutes = [...reroutes.filter((t) => now - t < REROUTE.busyWindowMs), now];
+  void computeRoute(r.destination);
 }
 
 // ---------- wiring ----------

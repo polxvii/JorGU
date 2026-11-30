@@ -177,6 +177,80 @@ export const turn = (a: number, b: number) => ((((b - a) % 360) + 540) % 360) - 
 export const OFF_ROUTE_M = 200;
 export const RECOMPUTE_MIN_MS = 60_000;
 
+/**
+ * Leaving the route (user 2026-11-30: re-routing took too long; it waited for 200 m off the line and a minute since
+ * the last route). Now: more than 50 m off (plus the GPS's own uncertainty, up to 50 m more) for 3 s, then a new
+ * route from the car, at most every 20 s. Kept from wasting the free route requests (320 a day): fixes vaguer than
+ * 100 m don't count, nor does standing near where the line starts (a new route from there would be the same one),
+ * and after 3 new routes in 5 minutes they come at most once a minute.
+ */
+export const REROUTE = {
+  offM: 50,
+  accuracyAllowanceM: 50,
+  vagueM: 100,
+  holdMs: 3000,
+  startM: 150,
+  minGapMs: 20_000,
+  busyCount: 3,
+  busyWindowMs: 300_000,
+  busyGapMs: 60_000,
+} as const;
+
+/**
+ * Distance from the stretch of route around the car's place on it (150 m back to 800 m ahead of `along`): a wrong
+ * turn onto a road that passes near a later part of the route still counts as off it. No place yet: the whole route.
+ */
+export function offStretch(p: LL, path: LL[], along: number | null): number {
+  if (along === null) return projectOnPath(p, path).off;
+  const lo = along - 150;
+  const hi = along + 800;
+  let best = Infinity;
+  let walked = 0;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const seg = haversine(a, b);
+    const from = walked;
+    walked += seg;
+    if (seg === 0 || walked < lo || from > hi) continue;
+    // The part of this segment inside the stretch, then the nearest point on that part (local flat projection).
+    const t0 = Math.max(0, (lo - from) / seg);
+    const t1 = Math.min(1, (hi - from) / seg);
+    const kx = Math.cos(rad((a.lat + b.lat) / 2)) * rad(1) * R;
+    const ky = rad(1) * R;
+    const bx = (b.lng - a.lng) * kx;
+    const by = (b.lat - a.lat) * ky;
+    const px = (p.lng - a.lng) * kx;
+    const py = (p.lat - a.lat) * ky;
+    const t = Math.max(t0, Math.min(t1, (px * bx + py * by) / (bx * bx + by * by)));
+    best = Math.min(best, Math.hypot(px - t * bx, py - t * by));
+  }
+  return best === Infinity ? projectOnPath(p, path).off : best;
+}
+
+/**
+ * One GPS fix against the route: `since` is when the car first looked off it (carried from fix to fix), `go` says
+ * to ask for a new route now. `recent`: times of the last new routes after leaving it.
+ */
+export function rerouteCheck(i: {
+  off: number;
+  accuracy: number;
+  at: number;
+  since: number | null;
+  now: number;
+  computedAt: number;
+  fromStart: number;
+  recent: number[];
+}): { since: number | null; go: boolean } {
+  if (!(i.accuracy <= REROUTE.vagueM)) return { since: i.since, go: false };
+  if (i.off <= REROUTE.offM + Math.min(i.accuracy, REROUTE.accuracyAllowanceM)) return { since: null, go: false };
+  const since = i.since ?? i.at;
+  if (i.at - since < REROUTE.holdMs || i.fromStart < REROUTE.startM) return { since, go: false };
+  const busy = i.recent.filter((t) => i.now - t < REROUTE.busyWindowMs).length >= REROUTE.busyCount;
+  if (i.now - i.computedAt < (busy ? REROUTE.busyGapMs : REROUTE.minGapMs)) return { since, go: false };
+  return { since: null, go: true };
+}
+
 /** Distance and time left, scaled from the route's own duration (traffic-unaware: Essentials SKU). */
 export function progress(p: LL, path: LL[], distanceMeters: number, durationMillis: number) {
   const { off, along } = projectOnPath(p, path);

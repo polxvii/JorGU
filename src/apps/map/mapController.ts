@@ -117,7 +117,7 @@ async function ensureMap(): Promise<void> {
         s.map.colors === 'night' || (s.map.colors === 'auto' && useUi.getState().isNight) ? libs.ColorScheme.DARK : libs.ColorScheme.LIGHT,
     });
     map.addListener('dragstart', () => {
-      cancelAnimationFrame(anim);
+      stopGlide();
       if (useSettings.getState().map.follow) useSettings.getState().setMapFollow(false);
     });
     traffic = new libs.TrafficLayer();
@@ -140,25 +140,39 @@ export function attachMap(container: HTMLElement): void {
   void ensureMap();
 }
 
+/**
+ * Each part on its own (user 2026-12-01: the map stayed at the start): a failure in one (route maths, a Maps call)
+ * must not stop the dot and the camera following the car, nor the speed and other readouts of the same position.
+ */
+function safely(part: () => void): void {
+  try {
+    part();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
 function updatePosition(pos: Position | null): void {
   if (!pos) return;
-  trackAlong(pos);
-  const here = { lat: pos.lat, lng: pos.lng };
-  if (map && libs) {
+  safely(() => trackAlong(pos));
+  safely(() => {
+    if (!map || !libs) return;
+    const here = { lat: pos.lat, lng: pos.lng };
     if (!marker) {
       markerDot = document.createElement('div');
       markerDot.className = 'jg-map-me';
+      markerDot.classList.toggle('jg-map-me--stale', useGeo.getState().stale);
       marker = new libs.AdvancedMarkerElement({ map, position: here, content: markerDot, title: 'me' });
     } else {
       marker.position = here;
     }
     if (useSettings.getState().map.follow) follow(pos, false);
     else setArrow(travelHeading(pos));
-  }
+  });
   // A route waiting for the first position starts now.
   const r = useMapUi.getState().route;
   if (r?.status === 'needsLocation') void computeRoute(r.destination);
-  checkRoute(pos);
+  safely(() => checkRoute(pos));
 }
 
 /** The car's place along the route line; off the line it stays where the car left it. */
@@ -198,10 +212,17 @@ let lastPos: LL | null = null;
 let lastTravel: number | null = null;
 let canRotate: boolean | null = null;
 let anim = 0;
+let animTimer = 0;
 
+function stopGlide(): void {
+  cancelAnimationFrame(anim);
+  clearTimeout(animTimer);
+}
+
+/** A line is drawn and followed (also while a new route from the car is on its way: the map doesn't flip north up). */
 function navigating(): boolean {
   const r = useMapUi.getState().route;
-  return !!map && useMapUi.getState().mode === 'js' && !!r && !r.viaEmbed && r.status === 'ready' && r.path.length > 1 && useSettings.getState().map.follow;
+  return !!map && useMapUi.getState().mode === 'js' && !!r && !r.viaEmbed && (r.status === 'ready' || r.status === 'loading') && r.path.length > 1 && useSettings.getState().map.follow;
 }
 
 /** The GPS course when the car is moving (above walking pace), else null. */
@@ -229,7 +250,7 @@ function setArrow(travel: number | null): void {
 
 function glide(center: LL, heading: number, jump: boolean): void {
   if (!map) return;
-  cancelAnimationFrame(anim);
+  stopGlide();
   // Raster maps can't turn (Google warns on every heading): known up front, else found out on the first try below.
   if (canRotate === null && map.getRenderingType?.() === 'RASTER') canRotate = false;
   const target = canRotate === false ? 0 : (heading + 360) % 360;
@@ -243,13 +264,21 @@ function glide(center: LL, heading: number, jump: boolean): void {
   } else {
     const dh = turn(from.h, target);
     const t0 = performance.now();
+    let done = false;
     const step = (now: number) => {
       const k = Math.min(1, (now - t0) / 800);
       const e = k * (2 - k);
       cam({ lat: from.c.lat + (center.lat - from.c.lat) * e, lng: from.c.lng + (center.lng - from.c.lng) * e }, from.h + dh * e);
       if (k < 1) anim = requestAnimationFrame(step);
+      else done = true;
     };
     anim = requestAnimationFrame(step);
+    // No frames drawn (a page the browser has stopped drawing): the camera still gets to the car.
+    animTimer = window.setTimeout(() => {
+      if (done) return;
+      cancelAnimationFrame(anim);
+      cam(center, target);
+    }, 1200);
   }
   // Raster maps, or a Map ID without rotation, stay north up; the car still sits low on the screen.
   if (canRotate === null && target !== 0 && jump && map.getHeading) {
@@ -273,7 +302,7 @@ function follow(pos: Position, jump: boolean): void {
     if (camHeading !== 0) {
       glide(center, 0, true);
     } else {
-      cancelAnimationFrame(anim);
+      stopGlide();
       camCenter = center;
       map.panTo(center);
     }
@@ -289,7 +318,7 @@ export function refollow(): void {
 
 /** Back to north up (whole-route view, route ended). */
 function northUp(): void {
-  cancelAnimationFrame(anim);
+  stopGlide();
   if (map && camHeading !== 0 && canRotate !== false) map.moveCamera({ heading: 0 });
   camHeading = 0;
   setArrow(null);
@@ -503,20 +532,55 @@ async function requestRoutes(origin: LL, destination: string): Promise<RouteOpti
   return r?.path?.length ? [toOption(r)] : null;
 }
 
+/** A route request with no answer by then counts as failed: a stalled connection must not hold the route. */
+export const ROUTE_TIMEOUT_MS = 15_000;
+/** Bumped by each route request: only the newest one's answer (or failure) counts. */
+let routeAsk = 0;
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise((ok, no) => {
+    const id = window.setTimeout(() => no(new Error('timeout')), ms);
+    p.then(
+      (v) => {
+        clearTimeout(id);
+        ok(v);
+      },
+      (e) => {
+        clearTimeout(id);
+        no(e);
+      },
+    );
+  });
+}
+
+/** A new route from the car failed mid-trip: the line drawn stays, and the next try waits the usual gap (REROUTE). */
+function keepLine(destination: string): void {
+  useMapUi.setState((s) =>
+    s.route?.destination === destination && s.route.path.length > 1 ? { route: { ...s.route, status: 'ready', computedAt: Date.now() } } : s,
+  );
+}
+
 async function computeRoute(destination: string): Promise<void> {
   const pos = useGeo.getState().pos;
   const set = (patch: Partial<RouteState>) =>
     useMapUi.setState((s) => (s.route?.destination === destination ? { route: { ...s.route, ...patch } } : s));
   if (!pos) return set({ status: 'needsLocation' });
-  if (!canSpend('traffic') && !canSpend('route')) return fallBack(destination, 'map.routeCapped');
-  if (!libs || !map) return fallBack(destination, 'map.routeFallback');
   // The new route starts where the car is now: the old line counts as driven up to here, not up to where the car is
   // when the answer comes (the car keeps moving meanwhile; review 2026-11-25).
   const asked = useMapUi.getState().route;
+  // Mid-trip (a live line is drawn), a request that fails or doesn't answer keeps that line on the live map, the car
+  // followed. Only a first drawing falls back to the free view (user 2026-12-01: a failed new route swapped the live
+  // map for the simple map, which doesn't follow the car: "the map stayed at the start").
+  const midTrip = !!asked && asked.destination === destination && !asked.viaEmbed && asked.path.length > 1;
+  const fail = (note: MessageKey) => (midTrip ? keepLine(destination) : fallBack(destination, note));
+  if (!canSpend('traffic') && !canSpend('route')) return fail('map.routeCapped');
+  if (!libs || !map) return fail('map.routeFallback');
+  const mine = ++routeAsk;
   set({ status: 'loading', computedAt: Date.now() });
   try {
-    const options = await requestRoutes({ lat: pos.lat, lng: pos.lng }, destination);
-    if (!options) return fallBack(destination, canSpend('route') ? 'map.routeFallback' : 'map.routeCapped');
+    const options = await withTimeout(requestRoutes({ lat: pos.lat, lng: pos.lng }, destination), ROUTE_TIMEOUT_MS);
+    if (mine !== routeAsk) return;
+    if (!options) return fail(canSpend('route') ? 'map.routeFallback' : 'map.routeCapped');
     const current = useMapUi.getState().route;
     if (current?.destination !== destination) return;
     // First drawing with choices: show them all and let the driver pick (the fastest is picked if they don't).
@@ -532,8 +596,8 @@ async function computeRoute(destination: string): Promise<void> {
     if (ask) openChooser();
     else if (first) driveView(pos);
   } catch {
-    // e.g. Routes API not allowed for this key: still show Google's route, in the free view.
-    fallBack(destination, 'map.routeFallback');
+    // e.g. Routes API not allowed for this key, no signal, no answer: Google's route in the free view (first drawing).
+    if (mine === routeAsk) fail('map.routeFallback');
   }
 }
 
@@ -718,6 +782,8 @@ onMapsAuthFailure(() => {
 });
 useGeo.subscribe((s, prev) => {
   if (s.pos !== prev.pos) updatePosition(s.pos);
+  // No new position for a while: the dot turns grey (as in Google Maps), so a stopped location feed shows.
+  if (s.stale !== prev.stale) markerDot?.classList.toggle('jg-map-me--stale', s.stale);
 });
 useSettings.subscribe((s, prev) => {
   if (s.map.mode !== prev.map.mode) {

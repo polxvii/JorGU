@@ -78,7 +78,8 @@ function RouteBox({ rect }: { rect: Rect }) {
   const line = mode === 'js' && !route.viaEmbed && route.path.length > 1;
   let time = '';
   let detail = '';
-  if (route.status === 'ready' && line) {
+  // While a new route from the car is on its way, the drawn line's time stays (no flicker to "Finding route").
+  if ((route.status === 'ready' || route.status === 'loading') && line) {
     const along = route.along ?? 0;
     const p = remaining(along, route.path, route.distanceMeters, route.durationMillis);
     // With traffic per section known (Compute Routes Pro), the time left counts the traffic.
@@ -324,6 +325,7 @@ export function MapSurface({ size, avoid, band }: { size: { w: number; h: number
   const openSheet = useUi((s) => s.openSheet);
   const pos = useGeo((s) => s.pos);
   const geoError = useGeo((s) => s.error);
+  const stale = useGeo((s) => s.stale);
   // band 0: the map is full screen (no pane header).
   const fullscreen = band === 0;
   const fsPane = useSettings((s) => s.layout.fullscreenPane);
@@ -436,7 +438,8 @@ export function MapSurface({ size, avoid, band }: { size: { w: number; h: number
     routeBox: true,
     routeBoxAt: routeInfoAt,
   });
-  const speed = kmh(pos?.speed ?? null);
+  // An old position (no fix for a while) shows no speed rather than a wrong one.
+  const speed = stale ? null : kmh(pos?.speed ?? null);
   const box = route ? ui.routeBox : null;
   const bar = (() => {
     if (!line || !trafficOn || !(route.traffic || route.driven.sections.length)) return null;

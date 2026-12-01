@@ -99,6 +99,15 @@ button {
   transform-origin: 50% 20px;
 }
 
+/* No new position for a while (geo.ts GEO_STALE_MS): grey, as Google Maps does. */
+.jg-map-me--stale {
+  background: #9aa0a6;
+  box-shadow: 0 0 0 6px rgb(154 160 166 / 0.25);
+}
+.jg-map-me--stale::after {
+  border-bottom-color: #9aa0a6;
+}
+
 /* Map: destination pin. */
 .jg-map-dest {
   width: 18px;

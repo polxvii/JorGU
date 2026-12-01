@@ -257,6 +257,62 @@ test("the line can't be drawn (Routes refused, or the daily route limit): the ro
   expect((await stub(page)).routes).toBe(0);
 });
 
+test('mid-trip, a new route that fails or never answers keeps the live line and the car followed (user 2026-12-01)', async ({ page }) => {
+  // Was: the free Embed view took over, which stays where it was drawn ("the map stayed at the start").
+  await page.clock.install();
+  await withLocation(page);
+  await openApp(page);
+  await expect.poll(async () => (await stub(page)).markers).toBe(1);
+  await page.getByTestId('map-navigate').click();
+  await page.getByTestId('map-dest-input').fill('Central World');
+  await page.getByTestId('map-dest-go').click();
+  const routeBox = page.getByTestId('map-route');
+  await expect(routeBox).toHaveAttribute('data-status', 'ready');
+  const newRoute = async (id: string) => {
+    await page.getByTestId('map-navigate').click();
+    await page.getByTestId(id).click();
+    await page.getByTestId('sheet-close').click();
+  };
+  const followed = async (lat: number) => {
+    await page.context().setGeolocation({ latitude: lat, longitude: HERE.longitude + (lat - HERE.latitude) });
+    await expect.poll(async () => (await stub(page)).center!.lat).toBeGreaterThan(lat - 0.01);
+  };
+
+  // Refused (or no signal): the line stays on the live map, no Embed view, the time still shows.
+  await page.evaluate(() => (window.__mapsStub!.failRoutes = true));
+  await newRoute('map-avoid-tolls');
+  // (Traffic-aware refused, then the plain route: two calls.)
+  await expect.poll(async () => (await stub(page)).routes).toBe(3);
+  await expect(routeBox).toHaveAttribute('data-status', 'ready');
+  await expect(page.getByTestId('map-embed')).toHaveCount(0);
+  await expect(page.getByTestId('map-route-time')).toContainText('min');
+  expect(blue(await stub(page))).toBe(1);
+  await followed(HERE.latitude + 0.02);
+
+  // No answer: the time keeps showing while it waits, the car is still followed; after 15 s it counts as failed.
+  await page.evaluate(() => {
+    window.__mapsStub!.failRoutes = false;
+    window.__mapsStub!.hangRoutes = true;
+  });
+  await newRoute('map-avoid-highways');
+  await expect.poll(async () => (await stub(page)).routes).toBe(4);
+  await expect(routeBox).toHaveAttribute('data-status', 'loading');
+  await expect(page.getByTestId('map-route-time')).toContainText('min');
+  await followed(HERE.latitude + 0.03);
+  await page.clock.fastForward(16_000);
+  await expect(routeBox).toHaveAttribute('data-status', 'ready');
+  await expect(page.getByTestId('map-embed')).toHaveCount(0);
+  expect(blue(await stub(page))).toBe(1);
+
+  // Google answers again: the next new route is drawn as usual.
+  await page.evaluate(() => (window.__mapsStub!.hangRoutes = false));
+  await newRoute('map-avoid-tolls');
+  await expect.poll(async () => (await stub(page)).routes).toBe(5);
+  await expect(routeBox).toHaveAttribute('data-status', 'ready');
+  const drawn = (await stub(page)).shown.find((l) => l.strokeColor === '#1A73E8')!.path;
+  expect(drawn[0].lat).toBeCloseTo(HERE.latitude + 0.03, 5);
+});
+
 test('Settings → route on the simple map: the route shows in the free Embed view, no Routes call', async ({ page }) => {
   await withLocation(page);
   await openApp(page, { map: { routeLine: false, avoidTolls: true } });

@@ -9,10 +9,10 @@ import { Icon } from '../../../shell/Icon';
 import { Sheet } from '../../../shell/Sheet';
 import type { Rect } from '../../../shell/geometry';
 import { useAccount } from '../account/accountStore';
-import { loadCategories, loadFeed, loadPopular } from '../account/library';
+import { TTL, loadCategories, loadFeed, loadLive, loadPopular } from '../account/library';
 import { useHistory } from '../historyStore';
 import { playFromList } from '../playActions';
-import { channelPlays, skipReason, useSeen } from '../seenStore';
+import { channelPlays, isMuted, skipReason, useSeen } from '../seenStore';
 import { ChannelsPanel } from './ChannelsPanel';
 import { ConnectCard } from './ConnectCard';
 import { PastePanel } from './PastePanel';
@@ -32,6 +32,7 @@ const TABS: { id: LibraryTab; label: MessageKey }[] = [
   { id: 'feed', label: 'library.tab.feed' },
   { id: 'playlists', label: 'library.tab.playlists' },
   { id: 'trending', label: 'library.tab.trending' },
+  { id: 'live', label: 'library.tab.live' },
   { id: 'recent', label: 'library.tab.recent' },
   { id: 'search', label: 'library.tab.search' },
   { id: 'paste', label: 'library.tab.paste' },
@@ -134,6 +135,54 @@ function FeedPanel() {
   );
 }
 
+const loadMineLive = (force: boolean) => loadFeed(force, TTL.liveFeed);
+
+/**
+ * Live now (user 2026-12-16): your channels that are live (from New: no extra cost, read again after 10 min; channels
+ * and clips you hid stay out), then live in Thailand, most watched first (one 100-unit search, kept 15 min, shown as
+ * YouTube returns it). No "played" marks: a 24/7 stream keeps the same id.
+ */
+function LivePanel() {
+  const t = useT();
+  const close = useUi((s) => s.closeSheet);
+  const lang = useSettings((s) => s.language);
+  const hidden = useSeen((s) => s.hidden);
+  const muted = useSeen((s) => s.muted);
+  const mine = useLoad(loadMineLive);
+  const loadTop = useCallback((force: boolean) => loadLive(lang, force), [lang]);
+  const top = useLoad(loadTop);
+  const list = (items: VideoItem[], testId: string, empty: MessageKey) =>
+    items.length ? (
+      <VideoList
+        testId={testId}
+        items={items}
+        marks={false}
+        onPlay={(i) => {
+          playFromList(items, i);
+          close();
+        }}
+      />
+    ) : (
+      <p className="py-4 text-center text-text-dim">{t(empty)}</p>
+    );
+  return (
+    <div className="flex flex-col gap-4">
+      <LoadFrame state={mine} empty="library.live.mineEmpty" title={t('library.live.mine')} testId="lib-live-mine-section">
+        {(all) =>
+          list(
+            all.filter((v) => v.live === 'live' && !hidden[v.videoId] && !isMuted(v, { muted })),
+            'lib-live-mine',
+            'library.live.mineEmpty',
+          )
+        }
+      </LoadFrame>
+      <LoadFrame state={top} empty="library.live.topEmpty" title={t('library.live.top')} testId="lib-live-top-section">
+        {(items) => list(items, 'lib-live-top', 'library.live.topEmpty')}
+      </LoadFrame>
+    </div>
+  );
+}
+
 /** Videos played in JorGu on this device (no account needed). Tap = play from there on. */
 function RecentPanel() {
   const t = useT();
@@ -214,6 +263,8 @@ function Panel({ tab }: { tab: LibraryTab }) {
       return <SearchPanel />;
     case 'trending':
       return <TrendingPanel />;
+    case 'live':
+      return <LivePanel />;
   }
 }
 

@@ -10,6 +10,8 @@ export interface VideoItem {
   publishedAt?: string;
   /** Seconds (videos.list contentDetails.duration); 0 for live streams. On New, Trending, Search and videos.list. */
   duration?: number;
+  /** A live stream on now, or one that hasn't started yet (snippet.liveBroadcastContent); missing for the rest. */
+  live?: 'live' | 'upcoming';
 }
 
 /** New from subscriptions, plus the muted channels the account is still subscribed to (they stay muted). */

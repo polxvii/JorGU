@@ -20,6 +20,10 @@ export const TTL = {
   subscriptions: 24 * HOUR,
   search: 24 * HOUR,
   video: 6 * HOUR,
+  /** Live in Thailand (one 100-unit search): 15 min (user 2026-12-16). */
+  live: 15 * MIN,
+  /** New, when the Live tab reads which of your channels are live: at most 10 min old. */
+  liveFeed: 10 * MIN,
 };
 
 const list =
@@ -32,10 +36,10 @@ const list =
  * ones still subscribed come back and are refreshed (kept past 30 days, §III.E.4). Changing mutes doesn't refetch:
  * the list hides them at once, the Worker skips them from the next refresh.
  */
-export const loadFeed = (force = false): Promise<Cached<VideoItem[]>> =>
+export const loadFeed = (force = false, ttl: number = TTL.feed): Promise<Cached<VideoItem[]>> =>
   cached(
     'feed',
-    TTL.feed,
+    ttl,
     async () => {
       const exclude = Object.keys(useSeen.getState().muted).filter(isChannelId).slice(0, 100);
       const r = await api<FeedResponse>(`/api/yt/feed${exclude.length ? `?exclude=${exclude.join(',')}` : ''}`);
@@ -60,6 +64,10 @@ export const loadLiked = (force = false): Promise<Cached<VideoItem[]>> => cached
 /** Popular in Thailand; `category` '' = all categories. */
 export const loadPopular = (category: string, force = false): Promise<Cached<VideoItem[]>> =>
   cached(`popular:${category || 'all'}`, TTL.popular, list<VideoItem>(`/api/yt/popular${category ? `?category=${category}` : ''}`), { force });
+
+/** Live in Thailand now, most watched first (Worker: search.list eventType=live). */
+export const loadLive = (lang: string, force = false): Promise<Cached<VideoItem[]>> =>
+  cached(`live:${lang}`, TTL.live, list<VideoItem>(`/api/yt/live?lang=${lang}`), { force });
 
 export const loadCategories = (lang: string, force = false): Promise<Cached<CategoryItem[]>> =>
   cached(`categories:${lang}`, TTL.categories, list<CategoryItem>(`/api/yt/categories?lang=${lang}`), { force });

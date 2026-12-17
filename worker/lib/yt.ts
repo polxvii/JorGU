@@ -26,6 +26,7 @@ interface Snippet {
   assignable?: boolean;
   description?: string;
   tags?: string[];
+  liveBroadcastContent?: string;
 }
 
 interface ApiItem {
@@ -46,6 +47,9 @@ interface ApiPage {
 }
 
 const thumbOf = (t?: Thumbs) => t?.medium?.url ?? t?.high?.url ?? t?.default?.url ?? '';
+/** On now or still to come; nothing for an ordinary video (snippet.liveBroadcastContent "none"). */
+const liveOf = (s?: Snippet): Pick<VideoItem, 'live'> =>
+  s?.liveBroadcastContent === 'live' || s?.liveBroadcastContent === 'upcoming' ? { live: s.liveBroadcastContent } : {};
 const UNAVAILABLE = new Set(['Private video', 'Deleted video']);
 
 /** One Data API GET. Refreshes once on 401; maps quotaExceeded to 429 QUOTA. */
@@ -93,6 +97,7 @@ function videoFromVideosList(it: ApiItem): VideoItem | null {
     thumb: thumbOf(it.snippet.thumbnails),
     publishedAt: it.snippet.publishedAt,
     ...(seconds === null ? {} : { duration: seconds }),
+    ...liveOf(it.snippet),
   };
 }
 
@@ -141,7 +146,7 @@ async function withoutShorts(ctx: SessionContext, list: VideoItem[]): Promise<Vi
       const i = info.get(v.videoId);
       return !i || !looksLikeShort(i.seconds, i.snippet);
     })
-    .map((v) => withDuration(v, info.get(v.videoId)?.seconds));
+    .map((v) => ({ ...withDuration(v, info.get(v.videoId)?.seconds), ...liveOf(info.get(v.videoId)?.snippet) }));
 }
 
 function videoFromPlaylistItem(it: ApiItem): VideoItem | null {
@@ -168,6 +173,7 @@ function videoFromSearch(it: ApiItem): VideoItem | null {
     channelId: it.snippet.channelId,
     thumb: thumbOf(it.snippet.thumbnails),
     publishedAt: it.snippet.publishedAt,
+    ...liveOf(it.snippet),
   };
 }
 
@@ -289,6 +295,27 @@ export async function search(ctx: SessionContext, q: string, lang: string): Prom
   // API Clients "must not modify or replace ... the search results" (YouTube API Services Developer Policies).
   const info = await lengths(ctx, list, 'contentDetails');
   return list.map((v) => withDuration(v, info.get(v.videoId)?.seconds));
+}
+
+/**
+ * Live in Thailand now (user 2026-12-16): one search.list with eventType=live, 100 units. order=viewCount: "for live
+ * broadcasts, videos are sorted by number of concurrent viewers while the broadcasts are ongoing". Kept as YouTube
+ * returns them (Developer Policies: search results must not be modified).
+ */
+export async function live(ctx: SessionContext, lang: string): Promise<VideoItem[]> {
+  const page = await ytGet(ctx, 'search', {
+    part: 'snippet',
+    type: 'video',
+    eventType: 'live',
+    order: 'viewCount',
+    maxResults: 25,
+    regionCode: 'TH',
+    relevanceLanguage: lang === 'th' ? 'th' : 'en',
+  });
+  return (page.items ?? [])
+    .map(videoFromSearch)
+    .filter((v): v is VideoItem => !!v)
+    .map((v) => ({ ...v, live: 'live' as const }));
 }
 
 export async function videos(ctx: SessionContext, ids: string[]): Promise<VideoItem[]> {

@@ -1,6 +1,6 @@
 // Hooks for Playwright tests, enabled only when localStorage 'jorgu:e2e' is '1' (set by the test harness).
 import { useUi } from '../features/settings/uiStore';
-import { debugSeekNearEnd, debugState } from '../apps/youtube/player';
+import { debugPlayerEvent, debugSeekNearEnd, debugState } from '../apps/youtube/player';
 import { useQueue } from '../apps/youtube/queueStore';
 import { debugMap } from '../apps/map/mapController';
 
@@ -11,6 +11,7 @@ declare global {
       setPlaying: (playing: boolean) => void;
       yt: typeof debugState;
       seekNearEnd: typeof debugSeekNearEnd;
+      playerEvent: typeof debugPlayerEvent;
       queue: () => ReturnType<typeof useQueue.getState>;
       map: typeof debugMap;
     };
@@ -29,6 +30,7 @@ export function installTestHooks(): void {
     setPlaying: (playing) => useUi.getState().setYoutube({ playing }),
     yt: debugState,
     seekNearEnd: debugSeekNearEnd,
+    playerEvent: debugPlayerEvent,
     queue: () => useQueue.getState(),
     map: debugMap,
   };

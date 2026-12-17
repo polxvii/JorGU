@@ -38,6 +38,17 @@ const FEED_CHANNELS = [
   clip('kJQP7kiw5Fk', 'Vlog B2', 'Vlogger B', UCB, 4),
   clip('9bZkp7q19f0', 'News C1', 'News C', UCC, 5),
 ];
+// Live (user 2026-12-16): two of the channels in New are live, one of them hidden; YouTube's live in Thailand.
+const FEED_LIVE = [
+  { ...clip('M7lc1UVf-VE', 'Band A live now', 'Band A', UCA, 0.5), duration: 0, live: 'live' },
+  { ...clip('aqz-KE-bpKQ', 'Band A tomorrow', 'Band A', UCA, 1), duration: 0, live: 'upcoming' },
+  { ...clip('dQw4w9WgXcQ', 'Vlogger B live', 'Vlogger B', UCB, 2), duration: 0, live: 'live' },
+  clip('kJQP7kiw5Fk', 'News C clip', 'News C', UCC, 3),
+];
+const LIVE_TH = [
+  { ...v('9bZkp7q19f0', 'Thai news live', 'TV Thai'), live: 'live' },
+  { ...v('OPf0YbXqDm0', 'Lofi radio 24/7', 'Radio'), live: 'live' },
+];
 const SEARCH_WITH_SHORT = [v('OPf0YbXqDm0', 'From YouTube search', 'Mock Channel', 225), v('kffacxfA7G4', 'A Short in search', 'Mock Channel', 50)];
 
 interface Mock {
@@ -91,6 +102,8 @@ async function mockApi(page: Page, init: Partial<Mock> = {}): Promise<Mock> {
         return json({ items: url.searchParams.get('q') === 'shorts test' ? SEARCH_WITH_SHORT : SEARCH }, 200, 101);
       case '/api/yt/videos':
         return json({ items: (url.searchParams.get('ids') ?? '').split(',').map((id) => v(id, `Title of ${id}`, 'Fetched channel')) }, 200, 1);
+      case '/api/yt/live':
+        return json({ items: LIVE_TH }, 200, 100);
       default:
         return json({ code: 'NOT_FOUND' }, 404);
     }
@@ -595,3 +608,45 @@ test('✓ Mark as played by hand: leaves New and playlists, Undo or ✓ again br
   await expect(page.getByTestId('lib-playlist-items-show-hidden')).toContainText('2 hidden');
 });
 
+
+test('Live: your channels live now, then live in Thailand; cached 15 min; tap plays that list (user 2026-12-16)', async ({ page }) => {
+  const m = await mockApi(page, { feed: FEED_LIVE });
+  await openApp(page);
+  // Vlogger B is a hidden channel: its live stays out of "Your channels".
+  await page.evaluate((ch) => localStorage.setItem('jorgu:seen', JSON.stringify({ state: { played: {}, hidden: {}, muted: { [ch]: { at: Date.now(), title: 'Vlogger B' } } }, version: 1 })), UCB);
+  await page.reload();
+  await page.getByTestId('yt-empty-library').click();
+  await expect(page.getByTestId('lib-feed')).toContainText('Band A live now');
+  const feedCalls = countCalls(m, 'GET /api/yt/feed');
+  // Order: New, Playlists, Trending, Live, …
+  const tabs = await page.getByRole('tab').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')));
+  expect(tabs.slice(0, 4)).toEqual(['lib-tab-feed', 'lib-tab-playlists', 'lib-tab-trending', 'lib-tab-live']);
+  await page.getByTestId('lib-tab-live').click();
+
+  const mine = page.getByTestId('lib-live-mine');
+  await expect(page.getByTestId('lib-live-mine-section')).toContainText('Your channels');
+  await expect(mine.locator('li')).toHaveCount(1);
+  await expect(mine).toContainText('Band A live now');
+  await expect(mine.getByTestId('lib-live')).toHaveText('LIVE');
+  // New was read a moment ago: no second call for it.
+  expect(countCalls(m, 'GET /api/yt/feed')).toBe(feedCalls);
+
+  const top = page.getByTestId('lib-live-top');
+  await expect(page.getByTestId('lib-live-top-section')).toContainText('Live in Thailand');
+  await expect(top.locator('li')).toHaveCount(2);
+  await expect(top.getByTestId('lib-live')).toHaveCount(2);
+  expect(m.calls).toContain('GET /api/yt/live?lang=en');
+
+  // Kept 15 min: back to the tab, no new 100-unit search.
+  await page.getByTestId('lib-tab-trending').click();
+  await page.getByTestId('lib-tab-live').click();
+  await expect(top).toContainText('Lofi radio 24/7');
+  expect(countCalls(m, 'GET /api/yt/live')).toBe(1);
+
+  // A tap plays that one, then the rest of the list after it (as in New and Trending).
+  await top.locator('li').first().locator('button').first().click();
+  await expect(page.getByTestId('library-sheet')).toHaveCount(0);
+  const q = await queue(page);
+  expect(q.items.map((i) => i.videoId)).toEqual(LIVE_TH.map((x) => x.videoId));
+  expect(q.items[q.index].videoId).toBe(LIVE_TH[0].videoId);
+});

@@ -131,6 +131,11 @@ export function VideoList({ items, onPlay, testId, subtitle, marks = true, hideB
                     {t(BADGE[m])}
                   </span>
                 )}
+                {v.live === 'live' && (
+                  <span data-testid="lib-live" className="absolute bottom-1 right-1 rounded bg-[#cc0000] px-1 text-[11px] font-bold leading-4 text-white">
+                    {t('library.liveBadge')}
+                  </span>
+                )}
                 {!!v.duration && (
                   <span data-testid="lib-duration" className="tabular absolute bottom-1 right-1 rounded bg-black/80 px-1 text-[11px] font-semibold leading-4 text-white">
                     {formatDuration(v.duration)}
@@ -193,18 +198,21 @@ export function errorKey(code: string): MessageKey {
   return ERRORS[code] ?? 'library.error.generic';
 }
 
-/** Loading / error / stale notice + refresh button around a loaded list. */
-export function LoadFrame<T>({ state, empty, children }: {
+/** Loading / error / stale notice + refresh button around a loaded list; `title` heads it (Live: two lists). */
+export function LoadFrame<T>({ state, empty, children, title, testId }: {
   state: LoadState<T> & { reload: () => void };
   empty: MessageKey;
   children: (data: T) => ReactNode;
+  title?: string;
+  testId?: string;
 }) {
   const t = useT();
   const data = state.data;
   const isEmpty = Array.isArray(data) && data.length === 0;
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" data-testid={testId}>
       <div className="flex min-h-12 items-center gap-2">
+        {title && <h3 className="shrink-0 text-[16px] font-bold text-text">{title}</h3>}
         <p role="status" data-testid="lib-status" className="min-w-0 flex-1 text-[14px] text-text-dim">
           {state.loading
             ? t('library.loading')

@@ -149,6 +149,17 @@ const routes: Record<string, { method: 'GET' | 'POST'; handler: Handler }> = {
       return items(await yt.search(ctx, q, url.searchParams.get('lang') ?? 'en'));
     },
   },
+  '/api/yt/live': {
+    method: 'GET',
+    handler: async (_req, url, ctx) => {
+      // 100 units like a search: the same guard against a double tap.
+      const s = await ctx.require();
+      const now = Date.now();
+      if (s.lastSearch && now - s.lastSearch < SEARCH_GAP_MS) throw new HttpError(429, 'SLOW_DOWN');
+      ctx.update({ lastSearch: now });
+      return items(await yt.live(ctx, url.searchParams.get('lang') ?? 'en'));
+    },
+  },
   '/api/yt/videos': {
     method: 'GET',
     handler: async (_req, url, ctx) => {

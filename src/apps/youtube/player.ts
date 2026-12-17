@@ -7,6 +7,7 @@ import { useUi } from '../../features/settings/uiStore';
 import { type YTPlayer, YT_STATE, loadIframeApi } from './iframeApi';
 import { useHistory } from './historyStore';
 import { type QueueItem, currentItem, nextIndex, prevIndex, useQueue } from './queueStore';
+import { RESUME, afterError, endedEarly, resumeAt } from './resume';
 import { useSeen } from './seenStore';
 import { applicableRate, nextSpeed } from './speed';
 
@@ -45,6 +46,15 @@ let consecutiveErrors = 0;
 let iframeLoads = 0;
 /** Video already written to Recently for the current play. */
 let recordedId = '';
+/**
+ * A clip that stopped part-way carries on from where it was (resume.ts): tries for this clip, its last known time
+ * (sampled every second while playing), where a resume waits while the player isn't visible, and pending timers.
+ */
+let resumeTries = 0;
+let lastTime = 0;
+let pendingAt: number | null = null;
+let resumeTimer = 0;
+let endTimer = 0;
 
 const setUi = (patch: Partial<PlayerUi>) => usePlayerUi.setState(patch);
 
@@ -92,6 +102,11 @@ function ensurePlayer(): Promise<YTPlayer> {
             iframe.addEventListener('load', () => {
               iframeLoads += 1;
             });
+            window.setInterval(() => {
+              if (usePlayerUi.getState().status !== 'playing') return;
+              const t = p.getCurrentTime();
+              if (t > 0) lastTime = t;
+            }, 1000);
             resolve(p);
           },
           onStateChange: (e) => onState(e.data),
@@ -122,23 +137,35 @@ function updateMediaSession(item: QueueItem | null): void {
   }
 }
 
-/** Plays queue item `index`. `auto` = not started by a tap (queue advance, error skip). */
-export function playIndex(index: number, opts: { auto: boolean }): void {
+/**
+ * Plays queue item `index`. `auto` = not started by a tap (queue advance, error skip, resume). `at` = carry on the
+ * same clip from there (resume.ts): it keeps the clip's tries and its place in Recently.
+ */
+export function playIndex(index: number, opts: { auto: boolean; at?: number }): void {
   const q = useQueue.getState();
   const item = q.items[index];
   if (!item) return;
+  clearTimeout(resumeTimer);
+  clearTimeout(endTimer);
   q.jump(index);
   if (opts.auto && !canAutoPlay()) {
+    pendingAt = opts.at ?? null;
     setUi({ pendingNext: true });
     return;
   }
+  pendingAt = null;
+  if (opts.at === undefined) {
+    recordedId = '';
+    resumeTries = 0;
+    lastTime = 0;
+  }
+  const start = opts.at ?? item.start ?? 0;
   setUi({ videoId: item.videoId, status: 'loading', pendingNext: false });
-  recordedId = '';
   applyRateOnPlay = true;
   updateMediaSession(item);
   // Synchronous when the player already exists, so a tap's user activation is still valid.
-  if (player) player.loadVideoById(item.videoId, item.start ?? 0);
-  else void ensurePlayer().then((p) => p.loadVideoById(item.videoId, item.start ?? 0));
+  if (player) player.loadVideoById(item.videoId, start);
+  else void ensurePlayer().then((p) => p.loadVideoById(item.videoId, start));
 }
 
 /** Creates the player early with the current queue item cued (no playback), so the first tap plays instantly. */
@@ -163,7 +190,21 @@ function advance(manual: boolean): void {
 
 function resumePendingIfVisible(): void {
   if (!usePlayerUi.getState().pendingNext || !canAutoPlay()) return;
-  playIndex(useQueue.getState().index, { auto: true });
+  playIndex(useQueue.getState().index, pendingAt !== null ? { auto: true, at: pendingAt } : { auto: true });
+}
+
+/** The clip stopped part-way: say so, then play it again from where it was (after `delay` ms). */
+function resume(at: number, delay: number): void {
+  resumeTries += 1;
+  const index = useQueue.getState().index;
+  const id = usePlayerUi.getState().videoId;
+  useUi.getState().showToast({ message: 'toast.resuming' });
+  clearTimeout(resumeTimer);
+  resumeTimer = window.setTimeout(() => {
+    // Another clip was picked meanwhile: leave it.
+    if (usePlayerUi.getState().videoId !== id || useQueue.getState().index !== index) return;
+    playIndex(index, { auto: true, at: resumeAt(at) });
+  }, delay);
 }
 
 function applySavedRate(): void {
@@ -217,11 +258,26 @@ function onState(state: number): void {
       setUi({ status: 'cued' });
       ui.setYoutube({ playing: false });
       break;
-    case YT_STATE.ENDED:
+    case YT_STATE.ENDED: {
       setUi({ status: 'ended' });
       ui.setYoutube({ playing: false });
+      const now = player?.getCurrentTime() ?? 0;
+      const at = now > 0 ? now : lastTime;
+      if (player && endedEarly(at, player.getDuration()) && resumeTries < RESUME.maxTries) {
+        // Not the clip's end: look again in a moment; if it's still stopped there, carry on from there.
+        const id = usePlayerUi.getState().videoId;
+        clearTimeout(endTimer);
+        endTimer = window.setTimeout(() => {
+          if (!player || usePlayerUi.getState().videoId !== id) return;
+          const s = player.getPlayerState();
+          if (s !== YT_STATE.ENDED) return onState(s);
+          resume(at, 0);
+        }, RESUME.confirmMs);
+        break;
+      }
       advance(false);
       break;
+    }
     default:
       setUi({ status: 'unstarted' });
   }
@@ -231,7 +287,13 @@ function onError(code: number): void {
   const ui = useUi.getState();
   const videoId = usePlayerUi.getState().videoId ?? '';
   ui.setYoutube({ playing: false });
-  if (code === 153) {
+  const action = afterError(code, videoId !== '' && recordedId === videoId, resumeTries);
+  if (action === 'resume') {
+    setUi({ status: 'error' });
+    resume(Math.max(lastTime, player?.getCurrentTime() ?? 0), RESUME.delayMs);
+    return;
+  }
+  if (action === 'stop') {
     // Missing Referer = a Referrer-Policy bug (§3.9). Never retry in a loop.
     console.error('YouTube player error 153: request had no HTTP Referer / client identification');
     setUi({ status: 'error' });
@@ -352,6 +414,12 @@ export function debugState() {
     iframeLoads,
     visibleRatio,
   };
+}
+
+/** As if the player reported an error (code) or "ended" right now, wherever the clip is. */
+export function debugPlayerEvent(kind: 'error' | 'ended', code = 5): void {
+  if (kind === 'error') onError(code);
+  else onState(YT_STATE.ENDED);
 }
 
 export function debugSeekNearEnd(secondsBeforeEnd = 2): void {

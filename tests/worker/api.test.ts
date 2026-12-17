@@ -310,6 +310,65 @@ describe('Data API proxy', () => {
     ]);
   });
 
+  it('Live: live in Thailand now, most watched first, as YouTube returns it (100 units); New marks live streams (user 2026-12-16)', async () => {
+    google = (url) => {
+      const p = url.searchParams;
+      expect(url.pathname).toBe('/youtube/v3/search');
+      expect([p.get('type'), p.get('eventType'), p.get('order'), p.get('regionCode'), p.get('relevanceLanguage'), p.get('maxResults')]).toEqual([
+        'video',
+        'live',
+        'viewCount',
+        'TH',
+        'th',
+        '25',
+      ]);
+      expect(p.get('q')).toBeNull();
+      return Response.json({
+        items: [
+          { id: { videoId: 'M7lc1UVf-VE' }, snippet: { title: 'News &amp; more', channelTitle: 'TV', channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', liveBroadcastContent: 'live' } },
+          { id: { videoId: 'aqz-KE-bpKQ' }, snippet: { title: 'Radio 24/7', channelTitle: 'FM' } },
+        ],
+      });
+    };
+    const res = await handleApi(req('/api/yt/live?lang=th', { cookie: await sessionCookie() }), env);
+    expect(await res.json()).toEqual({
+      items: [
+        { videoId: 'M7lc1UVf-VE', title: 'News & more', channel: 'TV', channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa', thumb: '', live: 'live' },
+        { videoId: 'aqz-KE-bpKQ', title: 'Radio 24/7', channel: 'FM', thumb: '', live: 'live' },
+      ],
+    });
+    expect(res.headers.get('X-Quota-Units')).toBe('100');
+    // A double tap within a second doesn't spend another 100.
+    const updated = setCookies(res).find((c) => c.startsWith('jg_session='))!.split(';')[0];
+    const again = await handleApi(req('/api/yt/live?lang=th', { cookie: updated }), env);
+    expect(again.status).toBe(429);
+
+    // New: a channel live now (or soon) carries it, an ordinary clip doesn't.
+    google = (url) => {
+      if (url.pathname === '/youtube/v3/subscriptions') return Response.json({ items: [{ snippet: { title: 'Ch', resourceId: { channelId: 'UCaaaaaaaaaaaaaaaaaaaaaa' } } }] });
+      if (url.pathname === '/youtube/v3/channels') return Response.json({ items: [{ contentDetails: { relatedPlaylists: { uploads: 'UU1' } } }] });
+      if (url.pathname === '/youtube/v3/playlistItems') {
+        return Response.json({
+          items: ['liveAAAAAAA', 'soonBBBBBBB', 'clipCCCCCCC'].map((id, i) => ({ snippet: { title: id }, contentDetails: { videoId: id, videoPublishedAt: `2026-12-1${i}T00:00:00Z` } })),
+        });
+      }
+      return Response.json({
+        items: [
+          { id: 'liveAAAAAAA', contentDetails: { duration: 'P0D' }, snippet: { title: 'On now', liveBroadcastContent: 'live' } },
+          { id: 'soonBBBBBBB', contentDetails: { duration: 'P0D' }, snippet: { title: 'Later', liveBroadcastContent: 'upcoming' } },
+          { id: 'clipCCCCCCC', contentDetails: { duration: 'PT4M' }, snippet: { title: 'Clip', liveBroadcastContent: 'none' } },
+        ],
+      });
+    };
+    const feed = await handleApi(req('/api/yt/feed', { cookie: await sessionCookie() }), env);
+    const body = (await feed.json()) as { items: { videoId: string; live?: string }[] };
+    expect(body.items.map((v) => [v.videoId, v.live])).toEqual([
+      ['clipCCCCCCC', undefined],
+      ['soonBBBBBBB', 'upcoming'],
+      ['liveAAAAAAA', 'live'],
+    ]);
+  });
+
   it('videos.list gives title, channel id and length for 1 unit', async () => {
     google = (url) => {
       expect(url.searchParams.get('part')).toBe('snippet,contentDetails');

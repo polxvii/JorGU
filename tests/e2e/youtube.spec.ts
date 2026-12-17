@@ -130,6 +130,31 @@ test('bad video: toast shown beside the player, no endless skipping', async ({ p
   expect((await yt(page)).state).not.toBe(PLAYING);
 });
 
+test('a clip that stops part-way carries on from where it was, not the next clip (user 2026-12-16)', async ({ page }) => {
+  await openApp(page);
+  await pasteAndPlay(page, VIDEO_A);
+  await openPaste(page);
+  await page.getByTestId('paste-input').fill(`https://youtu.be/${VIDEO_B}`);
+  await page.getByTestId('paste-queue').click();
+  const index = () => page.evaluate(() => window.__jorgu!.queue().index);
+  await expect.poll(async () => (await yt(page)).time, { timeout: 30_000 }).toBeGreaterThan(8);
+
+  // A dropped stream part-way (the player's error 5): a note beside the player, then the same clip from about there.
+  await page.evaluate(() => window.__jorgu!.playerEvent('error', 5));
+  await expect(page.getByTestId('toast')).toContainText('Carrying on from where it stopped');
+  await expectPlayerClear(page);
+  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
+  expect(await index()).toBe(0);
+  expect((await yt(page)).time).toBeGreaterThan(5);
+
+  // "Ended" part-way while the clip in fact goes on (as after an ad): it keeps playing, the buttons show it.
+  await page.evaluate(() => window.__jorgu!.playerEvent('ended'));
+  await expect(page.getByTestId('yt-toggle')).toHaveAttribute('aria-label', 'Pause', { timeout: 10_000 });
+  expect(await index()).toBe(0);
+  expect((await yt(page)).state).toBe(PLAYING);
+  // (The real end still moves on: speed and end-of-queue tests above and below, and resume.test.ts.)
+});
+
 test('invalid and playlist-only links are explained, not played', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('yt-empty-paste').click();

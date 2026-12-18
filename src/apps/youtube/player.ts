@@ -7,7 +7,7 @@ import { useUi } from '../../features/settings/uiStore';
 import { type YTPlayer, YT_STATE, loadIframeApi } from './iframeApi';
 import { useHistory } from './historyStore';
 import { type QueueItem, currentItem, nextIndex, prevIndex, useQueue } from './queueStore';
-import { RESUME, afterError, endedEarly, resumeAt } from './resume';
+import { RESUME, afterError, endedEarly, resumeAt, stuckAgain } from './resume';
 import { useSeen } from './seenStore';
 import { applicableRate, nextSpeed } from './speed';
 
@@ -23,6 +23,8 @@ export interface PlayerUi {
   /** A video ended while the player was not visible; the next one waits. */
   pendingNext: boolean;
   muted: boolean;
+  /** Last player events, oldest first (Settings → YouTube player log): what stopped a clip in the car. */
+  log: string[];
 }
 
 export const usePlayerUi = create<PlayerUi>()(() => ({
@@ -33,6 +35,7 @@ export const usePlayerUi = create<PlayerUi>()(() => ({
   needsTap: false,
   pendingNext: false,
   muted: false,
+  log: [],
 }));
 
 let player: YTPlayer | null = null;
@@ -52,11 +55,28 @@ let recordedId = '';
  */
 let resumeTries = 0;
 let lastTime = 0;
+/** Where this clip last stopped part-way (-1: not yet): stopping there again means YouTube won't let it go on. */
+let lastStop = -1;
 let pendingAt: number | null = null;
 let resumeTimer = 0;
 let endTimer = 0;
 
 const setUi = (patch: Partial<PlayerUi>) => usePlayerUi.setState(patch);
+
+const STATE_NAME: Record<number, string> = { [-1]: 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
+const LOG_MAX = 20;
+
+/** One line in the player log: clock time, what happened, where the clip was (seconds / length). Video ids only. */
+function note(what: string): void {
+  let where = '';
+  try {
+    if (player) where = ` ${player.getCurrentTime().toFixed(1)}/${Math.round(player.getDuration())}s`;
+  } catch {
+    /* player not ready */
+  }
+  const line = `${new Date().toTimeString().slice(0, 8)} ${what}${where}`;
+  setUi({ log: [...usePlayerUi.getState().log, line].slice(-LOG_MAX) });
+}
 
 /** §3.9: automatic playback only while the player is visible and more than half of it is on screen. */
 export function canAutoPlay(): boolean {
@@ -158,8 +178,10 @@ export function playIndex(index: number, opts: { auto: boolean; at?: number }): 
     recordedId = '';
     resumeTries = 0;
     lastTime = 0;
+    lastStop = -1;
   }
   const start = opts.at ?? item.start ?? 0;
+  note(`load ${item.videoId} @${Math.floor(start)}`);
   setUi({ videoId: item.videoId, status: 'loading', pendingNext: false });
   applyRateOnPlay = true;
   updateMediaSession(item);
@@ -195,9 +217,24 @@ function resumePendingIfVisible(): void {
 
 /** The clip stopped part-way: say so, then play it again from where it was (after `delay` ms). */
 function resume(at: number, delay: number): void {
-  resumeTries += 1;
   const index = useQueue.getState().index;
   const id = usePlayerUi.getState().videoId;
+  if (stuckAgain(lastStop, at)) {
+    // Stopped at the same spot again: YouTube's own cut-off (about 1 minute in some browsers), not the connection.
+    // Stop and say so; no skip, the next clip would stop the same way.
+    clearTimeout(resumeTimer);
+    note(`cut-off (stopped at ${Math.floor(lastStop)}s, then ${Math.floor(at)}s)`);
+    setUi({ status: 'error' });
+    useUi.getState().setYoutube({ playing: false });
+    useUi.getState().showToast({
+      message: 'toast.ytCutOff',
+      action: { label: 'toast.openInYouTube', href: `https://www.youtube.com/watch?v=${id ?? ''}&t=${Math.floor(at)}s` },
+    });
+    return;
+  }
+  lastStop = at;
+  resumeTries += 1;
+  note(`resume ${resumeTries}/${RESUME.maxTries} from ${Math.floor(at)}s`);
   useUi.getState().showToast({ message: 'toast.resuming' });
   clearTimeout(resumeTimer);
   resumeTimer = window.setTimeout(() => {
@@ -221,6 +258,7 @@ function applySavedRate(): void {
 
 function onState(state: number): void {
   const ui = useUi.getState();
+  note(STATE_NAME[state] ?? `state ${state}`);
   // The player's own volume control can mute too; keep our button in step.
   if (player) setUi({ muted: player.isMuted() });
   switch (state) {
@@ -285,6 +323,7 @@ function onState(state: number): void {
 
 function onError(code: number): void {
   const ui = useUi.getState();
+  note(`error ${code}`);
   const videoId = usePlayerUi.getState().videoId ?? '';
   ui.setYoutube({ playing: false });
   const action = afterError(code, videoId !== '' && recordedId === videoId, resumeTries);

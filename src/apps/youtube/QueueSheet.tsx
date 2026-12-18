@@ -1,3 +1,6 @@
+import { CONTINUE_WITH } from '../../features/settings/types';
+import { useSettings } from '../../features/settings/settingsStore';
+import { useUi } from '../../features/settings/uiStore';
 import { useT } from '../../i18n';
 import { Icon } from '../../shell/Icon';
 import { Sheet } from '../../shell/Sheet';
@@ -14,13 +17,38 @@ export function QueueSheet({ rect }: { rect: Rect }) {
   const repeat = useQueue((s) => s.repeat);
   const shuffle = useQueue((s) => s.shuffle);
   const { setRepeat, toggleShuffle, remove, clear } = useQueue.getState();
+  const continueWith = useSettings((s) => s.youtube.continueWith);
+  const setContinueWith = useSettings((s) => s.setContinueWith);
+  // Clear sits in the header, always in reach (user 2026-12-18); one tap empties the queue, so it can be undone.
+  const clearAll = () => {
+    const { items: before, index: at, order } = useQueue.getState();
+    clear();
+    useUi.getState().showToast({ message: 'toast.queueCleared', action: { label: 'toast.undo', run: () => useQueue.setState({ items: before, index: at, order }) } });
+  };
   const repeats: { value: Repeat; label: string }[] = [
     { value: 'off', label: t('queue.repeatOff') },
     { value: 'all', label: t('queue.repeatAll') },
     { value: 'one', label: t('queue.repeatOne') },
   ];
   return (
-    <Sheet rect={rect} title={t('queue.title')} testId="queue-sheet">
+    <Sheet
+      rect={rect}
+      title={t('queue.title')}
+      testId="queue-sheet"
+      actions={
+        items.length > 0 && (
+          <button
+            type="button"
+            data-testid="queue-clear"
+            onClick={clearAll}
+            className="flex h-12 shrink-0 items-center gap-1 rounded-xl bg-bg px-3 text-[15px] font-semibold text-danger"
+          >
+            <Icon name="trash" size={20} />
+            {t('queue.clear')}
+          </button>
+        )
+      }
+    >
       <div className="flex items-center justify-center gap-2 py-1" data-testid="queue-controls">
         <SeekButton seconds={-10} testId="queue-back10" />
         <SeekButton seconds={10} testId="queue-forward10" />
@@ -55,6 +83,25 @@ export function QueueSheet({ rect }: { rect: Rect }) {
           <Icon name="shuffle" size={22} />
         </button>
       </div>
+      {/* Same switch as Settings (user 2026-12-18): a tap in a list queues the rest of it, or only that clip. */}
+      <div className="flex flex-col gap-1 py-1">
+        <span className="px-1 text-[13px] text-text-dim">{t('settings.autoContinue')}</span>
+        <div className="flex gap-1" role="radiogroup" aria-label={t('settings.autoContinue')} data-testid="queue-auto-add">
+          {CONTINUE_WITH.map((v) => (
+            <button
+              key={v}
+              type="button"
+              role="radio"
+              aria-checked={continueWith === v}
+              data-value={v}
+              onClick={() => setContinueWith(v)}
+              className={`min-h-12 flex-1 rounded-xl text-[15px] font-semibold ${continueWith === v ? 'bg-accent text-on-accent' : 'bg-bg text-text'}`}
+            >
+              {t(`settings.continue.${v}`)}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {items.length === 0 ? (
         <p className="px-1 py-6 text-center text-text-dim">{t('queue.empty')}</p>
@@ -86,17 +133,6 @@ export function QueueSheet({ rect }: { rect: Rect }) {
             </li>
           ))}
         </ol>
-      )}
-
-      {items.length > 0 && (
-        <button
-          type="button"
-          onClick={clear}
-          className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-bg text-[15px] font-semibold text-danger"
-        >
-          <Icon name="trash" size={20} />
-          {t('queue.clear')}
-        </button>
       )}
     </Sheet>
   );

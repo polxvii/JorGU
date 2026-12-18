@@ -151,8 +151,29 @@ test('a clip that stops part-way carries on from where it was, not the next clip
   await page.evaluate(() => window.__jorgu!.playerEvent('ended'));
   await expect(page.getByTestId('yt-toggle')).toHaveAttribute('aria-label', 'Pause', { timeout: 10_000 });
   expect(await index()).toBe(0);
-  expect((await yt(page)).state).toBe(PLAYING);
+  await expect.poll(async () => (await yt(page)).state, { timeout: 10_000 }).toBe(PLAYING);
   // (The real end still moves on: speed and end-of-queue tests above and below, and resume.test.ts.)
+
+  // Stopped again at the same spot: YouTube's own cut-off (about 1 minute, 2026-12-18), not the connection. It says
+  // so, with a link to YouTube, and neither tries again nor skips.
+  await page.evaluate(() => window.__jorgu!.playerEvent('error', 5));
+  await expect(page.getByTestId('toast')).toContainText('stopped this clip at about 1 minute');
+  await expect(page.getByTestId('toast').locator('a')).toHaveAttribute('href', new RegExp(`watch\\?v=${VIDEO_A}&t=\\d+s`));
+  await page.waitForTimeout(4000);
+  expect(await index()).toBe(0);
+
+  // Settings → YouTube player log: what the player said, to read off a screenshot from the car. (The made-up error
+  // leaves the real player running here; what counts is that nothing was loaded again after the cut-off.)
+  await page.getByTestId('dock-settings').click();
+  const log = page.getByTestId('player-log');
+  await log.locator('summary').click();
+  await expect(log).toContainText('error 5');
+  await expect(log).toContainText('resume 1/3');
+  await expect(log).toContainText('cut-off');
+  const text = (await log.locator('pre').textContent()) ?? '';
+  expect(text).not.toContain('resume 2/3');
+  expect(text.slice(text.indexOf('cut-off'))).not.toContain(' load ');
+  await expectPlayerClear(page);
 });
 
 test('invalid and playlist-only links are explained, not played', async ({ page }) => {

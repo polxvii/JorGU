@@ -199,6 +199,23 @@ test('when the queue ends: rest of the list (default) / stop; no Mix (removed 20
   await tap('Two');
   // Old auto part gone; only the tapped video added after the current one.
   await expect.poll(() => queue(page)).toEqual(['One', 'Two']);
+
+  // The queue has the same switch (user 2026-12-18), and Clear at the top, with Undo.
+  await page.getByTestId('yt-queue').click();
+  const sheet = page.getByTestId('queue-sheet');
+  await expect(sheet.getByTestId('queue-auto-add').locator('[data-value="off"]')).toHaveAttribute('aria-checked', 'true');
+  await sheet.getByTestId('queue-auto-add').locator('[data-value="list"]').click();
+  const clear = sheet.getByTestId('queue-clear');
+  const list = sheet.getByTestId('queue-list');
+  expect((await clear.boundingBox())!.y).toBeLessThan((await list.boundingBox())!.y);
+  await clear.click();
+  await expect.poll(() => queue(page)).toEqual([]);
+  await expect(clear).toHaveCount(0);
+  await page.getByTestId('toast-action').click();
+  await expect.poll(() => queue(page)).toEqual(['One', 'Two']);
+  await page.getByTestId('sheet-close').click();
+  await page.getByTestId('dock-settings').click();
+  await expect(page.getByTestId('setting-auto-continue').locator('[data-value="list"]')).toHaveAttribute('aria-checked', 'true');
 });
 
 test('Recently tab: works without an account, plays from there, can be cleared', async ({ page }) => {

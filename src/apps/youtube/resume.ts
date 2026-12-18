@@ -14,7 +14,16 @@ export const RESUME = {
   delayMs: 2000,
   /** Start this much before where it stopped, so nothing is missed. */
   backS: 2,
+  /**
+   * Stopped again less than this far (seconds) past the last stop: not a dropped connection. Since Dec 2026 YouTube's
+   * own player stops at about 1 minute in browsers it doesn't trust (seen in test browsers with a plain embed too,
+   * 2026-12-18); trying again only creeps up to that point.
+   */
+  stuckS: 10,
 } as const;
+
+/** The clip stopped again near where it stopped last time (`lastStop` < 0: first stop of this clip). */
+export const stuckAgain = (lastStop: number, here: number) => lastStop >= 0 && here - lastStop < RESUME.stuckS;
 
 /** The player said "ended": was that the clip's real end? Unknown length (0) counts as the end. */
 export function endedEarly(time: number, duration: number): boolean {

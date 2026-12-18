@@ -7,11 +7,24 @@ import { THEMES, THEME_IDS } from '../../theme/themes';
 import { useSettings } from './settingsStore';
 import { CONTINUE_WITH, HIDE_UP_TO, type HideUpTo, type ThemeId } from './types';
 import { useSeen } from '../../apps/youtube/seenStore';
-import { setSpeed } from '../../apps/youtube/player';
+import { setSpeed, usePlayerUi } from '../../apps/youtube/player';
 import { SPEED_PRESETS, formatSpeed } from '../../apps/youtube/speed';
 import { AccountSection } from '../../apps/youtube/library/ConnectCard';
 import { mapsConfigured } from '../../apps/map/config';
 import { MONTHLY_CAPS, SKUS, allowedToday, daysLeftInMonth, usedThisMonth, usedToday, useMapUsage } from '../../apps/map/usage';
+
+/** The YouTube player's last events (user 2026-12-18: clips stop at 59 s in the car): a screenshot shows what happened. */
+function PlayerLog() {
+  const t = useT();
+  const log = usePlayerUi((s) => s.log);
+  if (log.length === 0) return null;
+  return (
+    <details className="mt-2 px-1 text-[12px] text-text-dim" data-testid="player-log">
+      <summary className="min-h-10 cursor-pointer py-2 font-semibold">{t('settings.playerLog')}</summary>
+      <pre className="tabular whitespace-pre-wrap break-all font-sans leading-5">{log.join('\n')}</pre>
+    </details>
+  );
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -338,6 +351,7 @@ export function SettingsSheet({ rect }: { rect: Rect }) {
           {confirmReset ? t('settings.resetConfirm') : t('settings.reset')}
         </button>
         <p className="mt-4 px-1 text-[12px] text-text-dim">{t('settings.version', { version: __APP_VERSION__ })}</p>
+        <PlayerLog />
       </Section>
     </Sheet>
   );

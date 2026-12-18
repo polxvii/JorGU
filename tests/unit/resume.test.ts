@@ -1,6 +1,6 @@
 // A clip that stops part-way carries on from where it was (resume.ts; user 2026-12-16).
 import { describe, expect, it } from 'vitest';
-import { RESUME, afterError, endedEarly, resumeAt } from '../../src/apps/youtube/resume';
+import { RESUME, afterError, endedEarly, resumeAt, stuckAgain } from '../../src/apps/youtube/resume';
 
 describe('resume a clip that stopped part-way', () => {
   it('"ended" well before the end is not the end; near the end, or with no length known, it is', () => {
@@ -28,5 +28,12 @@ describe('resume a clip that stopped part-way', () => {
   it('carries on a little before where it stopped', () => {
     expect(resumeAt(125.7)).toBe(123);
     expect(resumeAt(1)).toBe(0);
+  });
+
+  it('stopping again near the last stop is YouTube\'s cut-off, not the connection (seen 2026-12-18: 40 s, 57 s, 59.6 s)', () => {
+    expect(stuckAgain(-1, 40)).toBe(false);
+    expect(stuckAgain(40, 57)).toBe(false);
+    expect(stuckAgain(57, 59.6)).toBe(true);
+    expect(stuckAgain(57, 57 + RESUME.stuckS)).toBe(false);
   });
 });

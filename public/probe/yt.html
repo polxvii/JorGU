@@ -18,7 +18,7 @@
     .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
     button { min-height: 48px; padding: 8px 14px; border: 0; border-radius: 10px; background: #1f3a5a; color: #fff; font: inherit; font-weight: 600; }
     button[aria-pressed="true"] { background: #2f80ed; }
-    #box { width: 356px; height: 200px; background: #000; flex: none; }
+    #box { min-width: 356px; min-height: 200px; background: #000; flex: none; }
     #box iframe { display: block; }
     #now { font-weight: 600; margin: 4px 0; }
     #results, #log { font: 13px/1.45 ui-monospace, monospace; background: #111a24; padding: 8px; border-radius: 8px; white-space: pre-wrap; margin: 0; }
@@ -28,7 +28,7 @@
 </head>
 <body>
   <h1>ทดสอบ YouTube แบบฝัง: เล่นเกิน 1 นาทีได้ไหม</h1>
-  <p class="hint">แตะ A, B, C, D ทีละอัน · ถ้าไม่เล่นเองให้แตะที่วิดีโอ · รอให้เวลาในคลิปเกิน 1:05 หรือจนหยุด · ครบแล้วแคปหน้าจอส่งมา</p>
+  <p class="hint">แตะ A ถึง E ทีละอัน · ถ้าไม่เล่นเองให้แตะที่วิดีโอ · รอให้เวลาในคลิปเกิน 1:05 หรือจนหยุด · ครบแล้วแคปหน้าจอส่งมา (ทั้งช่องผลและบันทึกด้านล่าง)</p>
   <div class="buttons" id="buttons"></div>
   <div class="row">
     <div id="box"></div>

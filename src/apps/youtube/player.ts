@@ -64,7 +64,7 @@ let endTimer = 0;
 const setUi = (patch: Partial<PlayerUi>) => usePlayerUi.setState(patch);
 
 const STATE_NAME: Record<number, string> = { [-1]: 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
-const LOG_MAX = 20;
+const LOG_MAX = 30;
 
 /** One line in the player log: clock time, what happened, where the clip was (seconds / length). Video ids only. */
 function note(what: string): void {
@@ -76,6 +76,19 @@ function note(what: string): void {
   }
   const line = `${new Date().toTimeString().slice(0, 8)} ${what}${where}`;
   setUi({ log: [...usePlayerUi.getState().log, line].slice(-LOG_MAX) });
+}
+
+/**
+ * Where the clip is being shown, for the 1-minute cut-off that only happens in AsCar on the car screen: page size,
+ * zoom, player size, whether the page counts as visible and focused.
+ */
+function noteView(): void {
+  const r = host?.getBoundingClientRect();
+  const zoom = window.visualViewport ? window.visualViewport.scale.toFixed(2) : '?';
+  note(
+    `view ${innerWidth}x${innerHeight} dpr ${devicePixelRatio} zoom ${zoom} player ${Math.round(r?.width ?? 0)}x${Math.round(r?.height ?? 0)} ` +
+      `${document.visibilityState}${document.hasFocus() ? '' : ' no-focus'} shown ${Math.round(visibleRatio * 100)}%`,
+  );
 }
 
 /** §3.9: automatic playback only while the player is visible and more than half of it is on screen. */
@@ -122,7 +135,12 @@ function ensurePlayer(): Promise<YTPlayer> {
             iframe.addEventListener('load', () => {
               iframeLoads += 1;
             });
+            let lastTick = Date.now();
             window.setInterval(() => {
+              const now = Date.now();
+              // The page's timers stopped for a while (phone locked, app in the background): worth seeing in the log.
+              if (now - lastTick > 3000) note(`page paused ${Math.round((now - lastTick) / 1000)}s`);
+              lastTick = now;
               if (usePlayerUi.getState().status !== 'playing') return;
               const t = p.getCurrentTime();
               if (t > 0) lastTime = t;
@@ -182,6 +200,7 @@ export function playIndex(index: number, opts: { auto: boolean; at?: number }): 
   }
   const start = opts.at ?? item.start ?? 0;
   note(`load ${item.videoId} @${Math.floor(start)}`);
+  noteView();
   setUi({ videoId: item.videoId, status: 'loading', pendingNext: false });
   applyRateOnPlay = true;
   updateMediaSession(item);
@@ -224,6 +243,7 @@ function resume(at: number, delay: number): void {
     // Stop and say so; no skip, the next clip would stop the same way.
     clearTimeout(resumeTimer);
     note(`cut-off (stopped at ${Math.floor(lastStop)}s, then ${Math.floor(at)}s)`);
+    noteView();
     setUi({ status: 'error' });
     useUi.getState().setYoutube({ playing: false });
     useUi.getState().showToast({
@@ -235,6 +255,7 @@ function resume(at: number, delay: number): void {
   lastStop = at;
   resumeTries += 1;
   note(`resume ${resumeTries}/${RESUME.maxTries} from ${Math.floor(at)}s`);
+  noteView();
   useUi.getState().showToast({ message: 'toast.resuming' });
   clearTimeout(resumeTimer);
   resumeTimer = window.setTimeout(() => {
@@ -466,7 +487,10 @@ export function debugSeekNearEnd(secondsBeforeEnd = 2): void {
 }
 
 // Re-check pending advance when the page or the YouTube surface becomes visible.
-document.addEventListener('visibilitychange', resumePendingIfVisible);
+document.addEventListener('visibilitychange', () => {
+  if (player) note(`page ${document.visibilityState}`);
+  resumePendingIfVisible();
+});
 useUi.subscribe((s, prev) => {
   if (s.youtube.mode !== prev.youtube.mode) resumePendingIfVisible();
 });

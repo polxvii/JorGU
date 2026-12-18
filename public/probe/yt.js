@@ -1,6 +1,8 @@
 // YouTube embed test (user 2026-12-18: clips stop at 59 s in JorGu, youtube.com itself plays on in AsCar).
 // Plays one clip four ways and shows how far each gets: which embed setting, if any, gets past 1 minute.
 // Official embeds only (IFrame API / plain embed iframe). Not part of the app.
+// 2026-12-18: it plays on in AsCar on the phone screen but stops on the car screen, so the page also shows its size,
+// zoom and visibility, and logs when it is hidden or its timers stop (phone locked).
 (function () {
   var params = new URLSearchParams(location.search);
   var VIDEO = /^[\w-]{11}$/.test(params.get('v') || '') ? params.get('v') : 'aqz-KE-bpKQ';
@@ -10,6 +12,7 @@
     B: { label: 'B · youtube-nocookie + API', host: 'https://www.youtube-nocookie.com', vars: apiVars },
     C: { label: 'C · youtube.com + API แบบน้อยสุด', host: 'https://www.youtube.com', vars: { playsinline: 1 } },
     D: { label: 'D · iframe ธรรมดา (ไม่มี API)', src: 'https://www.youtube.com/embed/' + VIDEO + '?playsinline=1' },
+    E: { label: 'E · แบบ A แต่จอใหญ่ 640×360', host: 'https://www.youtube.com', vars: apiVars, w: 640, h: 360 },
   };
   var NAMES = { '-1': 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
   var results = {};
@@ -30,11 +33,15 @@
   }
   function time() { try { return player && player.getCurrentTime ? player.getCurrentTime() || 0 : 0; } catch (e) { return 0; } }
   function state() { try { return player && player.getPlayerState ? player.getPlayerState() : null; } catch (e) { return null; } }
+  function view() {
+    var zoom = window.visualViewport ? window.visualViewport.scale.toFixed(2) : '?';
+    return 'จอ ' + innerWidth + 'x' + innerHeight + ' dpr ' + devicePixelRatio + ' zoom ' + zoom + ' · ' + document.visibilityState + (document.hasFocus() ? '' : ' no-focus');
+  }
   function show() {
     $('results').textContent =
       'วิดีโอ ' + VIDEO + '\n' +
       Object.keys(VARIANTS).map(function (k) { return VARIANTS[k].label + '\n   ' + (results[k] || 'ยังไม่ได้ลอง'); }).join('\n') +
-      '\n' + navigator.userAgent;
+      '\n' + view() + '\n' + navigator.userAgent;
   }
   function judge(text) {
     if ((results[current] || '').charAt(0) === '✓') return;
@@ -68,7 +75,7 @@
     opened = lastAdvance = Date.now();
     var v = VARIANTS[key];
     document.querySelectorAll('#buttons button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.key === key)); });
-    log('— ' + v.label);
+    log('— ' + v.label + ' · ' + view());
     if (v.src) {
       var f = document.createElement('iframe');
       f.src = v.src;
@@ -89,8 +96,8 @@
     loadApi(function (YT) {
       if (current !== key) return;
       player = new YT.Player(target, {
-        width: 356,
-        height: 200,
+        width: v.w || 356,
+        height: v.h || 200,
         videoId: VIDEO,
         host: v.host,
         playerVars: v.vars,
@@ -99,7 +106,7 @@
           onStateChange: function (e) { log((NAMES[e.data] || 'state ' + e.data) + ' ' + time().toFixed(1) + 's'); },
           onError: function (e) {
             lastErr = e.data;
-            log('error ' + e.data + ' ' + time().toFixed(1) + 's');
+            log('error ' + e.data + ' ' + time().toFixed(1) + 's · ' + view());
             judge('✗ หยุดที่ ' + maxTime.toFixed(1) + ' วิ (error ' + e.data + ')');
           },
           onAutoplayBlocked: function () { log('เล่นเองไม่ได้ · แตะที่วิดีโอ'); },
@@ -126,5 +133,13 @@
     b.addEventListener('click', function () { start(k); });
     $('buttons').appendChild(b);
   });
+  // Hidden page or stopped timers (phone locked, app in the background) are what we're looking for on the car screen.
+  document.addEventListener('visibilitychange', function () { log('หน้าเว็บ ' + document.visibilityState); show(); });
+  var lastTick = Date.now();
+  setInterval(function () {
+    var now = Date.now();
+    if (now - lastTick > 3000) log('หน้าเว็บหยุดทำงาน ' + Math.round((now - lastTick) / 1000) + ' วิ');
+    lastTick = now;
+  }, 1000);
   show();
 })();

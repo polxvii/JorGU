@@ -170,6 +170,8 @@ test('a clip that stops part-way carries on from where it was, not the next clip
   await expect(log).toContainText('error 5');
   await expect(log).toContainText('resume 1/3');
   await expect(log).toContainText('cut-off');
+  // Where it was shown, for the car-screen-only cut-off (2026-12-18): page size, player size, visible.
+  await expect(log).toContainText(/view \d+x\d+ dpr [\d.]+ zoom [\d.?]+ player \d+x\d+ visible/);
   const text = (await log.locator('pre').textContent()) ?? '';
   expect(text).not.toContain('resume 2/3');
   expect(text.slice(text.indexOf('cut-off'))).not.toContain(' load ');

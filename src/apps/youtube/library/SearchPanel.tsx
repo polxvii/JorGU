@@ -14,7 +14,7 @@ import { useSearchesLeft } from '../account/quota';
 import { playFromList } from '../playActions';
 import { VideoList, errorKey } from './VideoList';
 
-type YtState = null | { loading: true } | { loading: false; items: VideoItem[] } | { loading: false; error: string };
+type YtState = null | { loading: true } | { loading: false; items: VideoItem[]; at: number } | { loading: false; error: string };
 
 export function SearchPanel() {
   const t = useT();
@@ -44,7 +44,7 @@ export function SearchPanel() {
   const searchYouTube = () => {
     setYt({ loading: true });
     loadSearch(stripPrefix(query), lang).then(
-      (r) => setYt({ loading: false, items: r.data }),
+      (r) => setYt({ loading: false, items: r.data, at: r.at }),
       (e: unknown) => setYt({ loading: false, error: e instanceof ApiError ? e.code : 'HTTP' }),
     );
   };
@@ -126,7 +126,7 @@ export function SearchPanel() {
         <section className="flex flex-col gap-2">
           <h3 className="px-1 text-[13px] font-semibold uppercase tracking-wide text-text-dim">{t('search.fromYouTube')}</h3>
           {yt.items.length > 0 ? (
-            <VideoList testId="search-youtube-results" items={yt.items} onPlay={(i) => play(yt.items, i)} />
+            <VideoList testId="search-youtube-results" items={yt.items} fetchedAt={yt.at} onPlay={(i) => play(yt.items, i)} />
           ) : (
             <p className="px-1 text-[14px] text-text-dim">{t('library.empty')}</p>
           )}

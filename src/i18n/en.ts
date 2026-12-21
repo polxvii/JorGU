@@ -83,6 +83,7 @@ export const en = {
   'yt.emptyHint': 'Paste a YouTube link to start',
   'yt.tapToStart': 'Tap the video to start playback',
   'yt.playNext': 'Play next',
+  'yt.carryOn': 'Carry on',
   'yt.loadFailed': "Couldn't load the YouTube player · Check the internet connection",
 
   'paste.title': 'Play a YouTube link',
@@ -137,6 +138,7 @@ export const en = {
   'library.tab.live': 'Live',
   'library.live.mine': 'Your channels',
   'library.live.mineEmpty': 'None of your channels is live right now',
+  'library.live.mineHint': 'Streams that have run for days show here once JorGu has seen them live in another list (Live in Thailand, Search, Trending)',
   'library.live.top': 'Live in Thailand',
   'library.live.topEmpty': 'Nothing live right now',
   'library.liveBadge': 'LIVE',

@@ -86,6 +86,7 @@ export const th: Partial<Record<MessageKey, string>> = {
   'yt.emptyHint': 'วางลิงก์ YouTube เพื่อเริ่มเล่น',
   'yt.tapToStart': 'แตะที่วิดีโอเพื่อเริ่มเล่น',
   'yt.playNext': 'เล่นคลิปถัดไป',
+  'yt.carryOn': 'เล่นต่อ',
   'yt.loadFailed': 'โหลดตัวเล่น YouTube ไม่ได้ · ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต',
 
   'paste.title': 'เล่นลิงก์ YouTube',
@@ -140,6 +141,7 @@ export const th: Partial<Record<MessageKey, string>> = {
   'library.tab.live': 'ไลฟ์',
   'library.live.mine': 'ช่องที่ติดตาม',
   'library.live.mineEmpty': 'ตอนนี้ไม่มีช่องที่ติดตามกำลังไลฟ์',
+  'library.live.mineHint': 'ไลฟ์ที่เปิดมาหลายวันจะขึ้นที่นี่ หลัง JorGu เคยเห็นไลฟ์นั้นในรายการอื่น (ไลฟ์ยอดนิยมในไทย ค้นหา มาแรง)',
   'library.live.top': 'ไลฟ์ยอดนิยมในไทย',
   'library.live.topEmpty': 'ตอนนี้ไม่มีไลฟ์',
   'library.liveBadge': 'ไลฟ์',

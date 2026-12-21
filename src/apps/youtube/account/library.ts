@@ -1,6 +1,7 @@
 // Library data (spec §8.2) through the IndexedDB cache. Client TTLs per the §8.2 table; all ≤ 24 h.
 import type { CategoryItem, ChannelItem, FeedResponse, PlaylistItem, VideoItem } from '../../../../shared/ytTypes';
 import { useHistory } from '../historyStore';
+import { knownLiveIds, LIVE_KNOWN_MAX, useLiveKnown } from '../liveKnown';
 import { useQueue } from '../queueStore';
 import { isChannelId, useSeen } from '../seenStore';
 import { useAccount } from './accountStore';
@@ -31,6 +32,13 @@ const list =
   () =>
     api<{ items: T[] }>(path).then((r) => r.items);
 
+/** A video list that may hold live streams: remember them for Live → "Your channels" (liveKnown.ts). */
+const videos = (path: string) => () =>
+  list<VideoItem>(path)().then((items) => {
+    useLiveKnown.getState().remember(items);
+    return items;
+  });
+
 /**
  * New from subscriptions. Muted channels (by id) are left out by the Worker, so others take their 40 places; the
  * ones still subscribed come back and are refreshed (kept past 30 days, §III.E.4). Changing mutes doesn't refetch:
@@ -44,6 +52,7 @@ export const loadFeed = (force = false, ttl: number = TTL.feed): Promise<Cached<
       const exclude = Object.keys(useSeen.getState().muted).filter(isChannelId).slice(0, 100);
       const r = await api<FeedResponse>(`/api/yt/feed${exclude.length ? `?exclude=${exclude.join(',')}` : ''}`);
       if (r.muted?.length) useSeen.getState().touch(r.muted);
+      useLiveKnown.getState().remember(r.items);
       return r.items;
     },
     { force },
@@ -63,17 +72,52 @@ export const loadLiked = (force = false): Promise<Cached<VideoItem[]>> => cached
 
 /** Popular in Thailand; `category` '' = all categories. */
 export const loadPopular = (category: string, force = false): Promise<Cached<VideoItem[]>> =>
-  cached(`popular:${category || 'all'}`, TTL.popular, list<VideoItem>(`/api/yt/popular${category ? `?category=${category}` : ''}`), { force });
+  cached(`popular:${category || 'all'}`, TTL.popular, videos(`/api/yt/popular${category ? `?category=${category}` : ''}`), { force });
 
 /** Live in Thailand now, most watched first (Worker: search.list eventType=live). */
 export const loadLive = (lang: string, force = false): Promise<Cached<VideoItem[]>> =>
-  cached(`live:${lang}`, TTL.live, list<VideoItem>(`/api/yt/live?lang=${lang}`), { force });
+  cached(`live:${lang}`, TTL.live, videos(`/api/yt/live?lang=${lang}`), { force });
+
+/**
+ * Live → "Your channels": live streams in New (at most 10 min old), plus streams JorGu has seen live before from
+ * channels you follow, checked again (videos.list, 1 unit; review 2026-12-18: New misses streams running for days).
+ * Those no longer live are forgotten.
+ */
+export async function loadMineLive(force = false): Promise<Cached<VideoItem[]>> {
+  const feed = await loadFeed(force, TTL.liveFeed);
+  const subs = await loadSubscriptions().then(
+    (r) => r.data,
+    () => null,
+  );
+  const ids = subs
+    ? knownLiveIds(new Set(subs.map((c) => c.channelId)), new Set(feed.data.filter((v) => v.live === 'live').map((v) => v.videoId))).slice(0, LIVE_KNOWN_MAX)
+    : [];
+  if (ids.length === 0) return feed;
+  const known = await cached(
+    `live-known:${[...ids].sort().join(',')}`,
+    TTL.liveFeed,
+    async () => {
+      const items = await list<VideoItem>(`/api/yt/videos?ids=${ids.join(',')}`)();
+      const still = new Set(items.filter((v) => v.live === 'live').map((v) => v.videoId));
+      useLiveKnown.getState().forget(ids.filter((id) => !still.has(id)));
+      return items.filter((v) => still.has(v.videoId));
+    },
+    { force },
+  ).catch(() => null);
+  if (!known) return feed;
+  const have = new Set(feed.data.map((v) => v.videoId));
+  return {
+    data: [...feed.data, ...known.data.filter((v) => !have.has(v.videoId))],
+    at: Math.min(feed.at, known.at),
+    stale: feed.stale || known.stale,
+  };
+}
 
 export const loadCategories = (lang: string, force = false): Promise<Cached<CategoryItem[]>> =>
   cached(`categories:${lang}`, TTL.categories, list<CategoryItem>(`/api/yt/categories?lang=${lang}`), { force });
 
 export const loadSearch = (q: string, lang: string): Promise<Cached<VideoItem[]>> =>
-  cached(`search:${lang}:${normalize(q)}`, TTL.search, list<VideoItem>(`/api/yt/search?q=${encodeURIComponent(q)}&lang=${lang}`));
+  cached(`search:${lang}:${normalize(q)}`, TTL.search, videos(`/api/yt/search?q=${encodeURIComponent(q)}&lang=${lang}`));
 
 /** Everything the library index can see now, from the cache only (no network). */
 export async function libraryEntries(): Promise<LibraryEntry[]> {

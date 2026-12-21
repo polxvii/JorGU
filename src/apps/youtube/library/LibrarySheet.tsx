@@ -9,7 +9,7 @@ import { Icon } from '../../../shell/Icon';
 import { Sheet } from '../../../shell/Sheet';
 import type { Rect } from '../../../shell/geometry';
 import { useAccount } from '../account/accountStore';
-import { TTL, loadCategories, loadFeed, loadLive, loadPopular } from '../account/library';
+import { loadCategories, loadFeed, loadLive, loadMineLive, loadPopular } from '../account/library';
 import { useHistory } from '../historyStore';
 import { playFromList } from '../playActions';
 import { channelPlays, isMuted, skipReason, useSeen } from '../seenStore';
@@ -68,7 +68,7 @@ function VideoPanel({ load, testId, empty, rank = false, header }: {
   const state = useLoad(load);
   return (
     <LoadFrame state={state} empty={empty}>
-      {(all) => {
+      {(all, at) => {
         const long = withoutShortClips(all, upTo);
         const kept = long.filter((v) => !skipReason(v, { played, hidden, muted }, hidePlayed));
         const shown = showAll ? long : kept;
@@ -92,6 +92,7 @@ function VideoPanel({ load, testId, empty, rank = false, header }: {
               <VideoList
                 testId={testId}
                 items={items}
+                fetchedAt={at}
                 hideButton
                 onPlay={(i) => {
                   playFromList(items, i);
@@ -136,7 +137,6 @@ function FeedPanel() {
   );
 }
 
-const loadMineLive = (force: boolean) => loadFeed(force, TTL.liveFeed);
 
 /**
  * Live now (user 2026-12-16): your channels that are live (from New: no extra cost, read again after 10 min; channels
@@ -152,11 +152,12 @@ function LivePanel() {
   const mine = useLoad(loadMineLive);
   const loadTop = useCallback((force: boolean) => loadLive(lang, force), [lang]);
   const top = useLoad(loadTop);
-  const list = (items: VideoItem[], testId: string, empty: MessageKey) =>
+  const list = (items: VideoItem[], at: number, testId: string, empty: MessageKey) =>
     items.length ? (
       <VideoList
         testId={testId}
         items={items}
+        fetchedAt={at}
         marks={false}
         onPlay={(i) => {
           playFromList(items, i);
@@ -169,16 +170,20 @@ function LivePanel() {
   return (
     <div className="flex flex-col gap-4">
       <LoadFrame state={mine} empty="library.live.mineEmpty" title={t('library.live.mine')} testId="lib-live-mine-section">
-        {(all) =>
+        {(all, at) =>
           list(
             all.filter((v) => v.live === 'live' && !hidden[v.videoId] && !isMuted(v, { muted })),
+            at,
             'lib-live-mine',
             'library.live.mineEmpty',
           )
         }
       </LoadFrame>
+      <p className="-mt-2 px-1 text-[13px] text-text-dim" data-testid="lib-live-mine-hint">
+        {t('library.live.mineHint')}
+      </p>
       <LoadFrame state={top} empty="library.live.topEmpty" title={t('library.live.top')} testId="lib-live-top-section">
-        {(items) => list(items, 'lib-live-top', 'library.live.topEmpty')}
+        {(items, at) => list(items, at, 'lib-live-top', 'library.live.topEmpty')}
       </LoadFrame>
     </div>
   );

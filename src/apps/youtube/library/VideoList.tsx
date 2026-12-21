@@ -8,6 +8,7 @@ import { queueVideos } from '../playActions';
 import { useQueue } from '../queueStore';
 import { type SkipReason, isMuted, useSeen } from '../seenStore';
 import { formatAge } from './age';
+import { TTL } from '../account/library';
 import type { LoadState } from './useLoad';
 
 export function formatDuration(seconds: number): string {
@@ -86,8 +87,13 @@ export function markClipPlayed(v: VideoItem): void {
  * badge (`marks`, on by default); ✓ marks a clip played or not (`playedButton`, with the marks); `hideButton` adds
  * the hide / show-again button (New, Trending).
  */
-export function VideoList({ items, onPlay, testId, subtitle, marks = true, hideButton = false, playedButton = marks }: {
+export function VideoList({ items, onPlay, testId, subtitle, marks = true, hideButton = false, playedButton = marks, fetchedAt = 0 }: {
   items: VideoItem[];
+  /**
+   * When the list was fetched. The LIVE badge shows only while that's recent (review 2026-12-18: a search cached for
+   * 24 h kept LIVE on streams long over).
+   */
+  fetchedAt?: number;
   onPlay: (index: number) => void;
   testId: string;
   subtitle?: (v: VideoItem) => string;
@@ -131,7 +137,7 @@ export function VideoList({ items, onPlay, testId, subtitle, marks = true, hideB
                     {t(BADGE[m])}
                   </span>
                 )}
-                {v.live === 'live' && (
+                {v.live === 'live' && now - fetchedAt < TTL.live && (
                   <span data-testid="lib-live" className="absolute bottom-1 right-1 rounded bg-[#cc0000] px-1 text-[11px] font-bold leading-4 text-white">
                     {t('library.liveBadge')}
                   </span>
@@ -202,7 +208,8 @@ export function errorKey(code: string): MessageKey {
 export function LoadFrame<T>({ state, empty, children, title, testId }: {
   state: LoadState<T> & { reload: () => void };
   empty: MessageKey;
-  children: (data: T) => ReactNode;
+  /** `at`: when the data was fetched (0 if unknown). */
+  children: (data: T, at: number) => ReactNode;
   title?: string;
   testId?: string;
 }) {
@@ -233,7 +240,7 @@ export function LoadFrame<T>({ state, empty, children, title, testId }: {
           <Icon name="refresh" size={22} />
         </button>
       </div>
-      {data !== undefined && (isEmpty ? <p className="py-6 text-center text-text-dim">{t(empty)}</p> : children(data))}
+      {data !== undefined && (isEmpty ? <p className="py-6 text-center text-text-dim">{t(empty)}</p> : children(data, state.at ?? 0))}
     </div>
   );
 }

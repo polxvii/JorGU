@@ -178,6 +178,55 @@ test('a clip that stops part-way carries on from where it was, not the next clip
   await expectPlayerClear(page);
 });
 
+test('stopped part-way: Pause meanwhile stays paused, Play carries on there; a clip\'s real end moves on (review 2026-12-18)', async ({ page }) => {
+  const ZOO = 'jNQXAC9IVRw'; // 19 s: ends well before the test browser's own ~40 s cut-off
+  await openApp(page);
+  await pasteAndPlay(page, VIDEO_A);
+  await openPaste(page);
+  await page.getByTestId('paste-input').fill(`https://youtu.be/${ZOO}`);
+  await page.getByTestId('paste-queue').click();
+  const index = () => page.evaluate(() => window.__jorgu!.queue().index);
+  await expect.poll(async () => (await yt(page)).time, { timeout: 30_000 }).toBeGreaterThan(8);
+
+  // The player says "ended" part-way and really stops; the steering wheel's pause comes during the check.
+  await page.evaluate(() => window.__jorgu!.stopPartWay());
+  await page.evaluate(() => window.__jorgu!.pause());
+  await page.waitForTimeout(3500);
+  expect(await index()).toBe(0);
+  expect((await yt(page)).state).not.toBe(PLAYING);
+  await expect(page.getByTestId('yt-toggle')).toHaveAttribute('aria-label', 'Play');
+
+  // Play carries on from where it stopped (not from 0, not the next clip).
+  await page.getByTestId('yt-toggle').click();
+  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
+  expect(await index()).toBe(0);
+  expect((await yt(page)).time).toBeGreaterThan(5);
+
+  // Stopped part-way again and left alone: after the check it carries on there by itself.
+  await expect.poll(async () => (await yt(page)).time, { timeout: 30_000 }).toBeGreaterThan(12);
+  await page.evaluate(() => window.__jorgu!.stopPartWay());
+  await expect(page.getByTestId('toast')).toContainText('Carrying on from where it stopped', { timeout: 10_000 });
+  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
+  expect(await index()).toBe(0);
+  expect((await yt(page)).time).toBeGreaterThan(8);
+
+  // The next clip plays to its real end: on to what follows (here the end of the queue), no "carrying on".
+  await page.getByTestId('yt-next').click();
+  await expect.poll(index).toBe(1);
+  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
+  await expect.poll(async () => (await yt(page)).state, { timeout: 60_000 }).toBe(0);
+  await page.waitForTimeout(3000);
+  expect(await index()).toBe(1);
+  await page.getByTestId('dock-settings').click();
+  const log = page.getByTestId('player-log');
+  await log.locator('summary').click();
+  const text = (await log.locator('pre').textContent()) ?? '';
+  expect(text).toContain('pause while waiting');
+  const zoo = text.slice(text.lastIndexOf(`load ${ZOO}`));
+  expect(zoo).toContain('ended');
+  expect(zoo).not.toContain('resume');
+});
+
 test('invalid and playlist-only links are explained, not played', async ({ page }) => {
   await openApp(page);
   await page.getByTestId('yt-empty-paste').click();

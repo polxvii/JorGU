@@ -5,6 +5,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type { MeResponse, Profile } from '../../../../shared/ytTypes';
 import { ApiError, api, setAuthLostHandler } from './api';
 import { clearAll } from './cache';
+import { useLiveKnown } from '../liveKnown';
 
 /** unknown = not checked yet or offline; unavailable = server has no OAuth config (e.g. local dev). */
 export type AccountStatus = 'unknown' | 'disconnected' | 'connected' | 'unavailable';
@@ -60,6 +61,7 @@ export async function disconnectAccount(): Promise<boolean> {
     return false;
   }
   await clearAll();
+  useLiveKnown.setState({ ids: {} });
   useAccount.setState({ status: 'disconnected', profile: null, expired: false });
   return true;
 }

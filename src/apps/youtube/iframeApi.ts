@@ -6,7 +6,8 @@ export interface YTPlayer {
   loadVideoById(videoId: string, startSeconds?: number): void;
   cueVideoById(videoId: string, startSeconds?: number): void;
   /** Not in the typed docs list but documented in the player object; title/author of the loaded video. */
-  getVideoData?(): { video_id?: string; title?: string; author?: string } | undefined;
+  getVideoData?(): { video_id?: string; title?: string; author?: string; isLive?: boolean } | undefined;
+  stopVideo(): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   getPlayerState(): number;
   getCurrentTime(): number;

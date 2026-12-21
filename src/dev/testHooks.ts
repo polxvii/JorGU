@@ -1,6 +1,6 @@
 // Hooks for Playwright tests, enabled only when localStorage 'jorgu:e2e' is '1' (set by the test harness).
 import { useUi } from '../features/settings/uiStore';
-import { debugPlayerEvent, debugSeekNearEnd, debugState } from '../apps/youtube/player';
+import { debugPlayerEvent, debugSeekNearEnd, debugState, debugStopPartWay, pause } from '../apps/youtube/player';
 import { useQueue } from '../apps/youtube/queueStore';
 import { debugMap } from '../apps/map/mapController';
 
@@ -12,6 +12,9 @@ declare global {
       yt: typeof debugState;
       seekNearEnd: typeof debugSeekNearEnd;
       playerEvent: typeof debugPlayerEvent;
+      stopPartWay: typeof debugStopPartWay;
+      /** As the steering wheel's pause (media keys). */
+      pause: typeof pause;
       queue: () => ReturnType<typeof useQueue.getState>;
       map: typeof debugMap;
     };
@@ -31,6 +34,8 @@ export function installTestHooks(): void {
     yt: debugState,
     seekNearEnd: debugSeekNearEnd,
     playerEvent: debugPlayerEvent,
+    stopPartWay: debugStopPartWay,
+    pause,
     queue: () => useQueue.getState(),
     map: debugMap,
   };

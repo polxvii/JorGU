@@ -7,7 +7,7 @@ import { useUi } from '../../features/settings/uiStore';
 import { type YTPlayer, YT_STATE, loadIframeApi } from './iframeApi';
 import { useHistory } from './historyStore';
 import { type QueueItem, currentItem, nextIndex, prevIndex, useQueue } from './queueStore';
-import { RESUME, afterError, endedEarly, resumeAt, stuckAgain } from './resume';
+import { RESUME, afterEnded, afterError, resumeAt, stuckAgain } from './resume';
 import { useSeen } from './seenStore';
 import { applicableRate, nextSpeed } from './speed';
 
@@ -22,6 +22,8 @@ export interface PlayerUi {
   needsTap: boolean;
   /** A video ended while the player was not visible; the next one waits. */
   pendingNext: boolean;
+  /** Where JorGu will carry on in a clip that stopped part-way (seconds), while it waits; null otherwise. */
+  heldAt: number | null;
   muted: boolean;
   /** Last player events, oldest first (Settings → YouTube player log): what stopped a clip in the car. */
   log: string[];
@@ -34,6 +36,7 @@ export const usePlayerUi = create<PlayerUi>()(() => ({
   rates: [],
   needsTap: false,
   pendingNext: false,
+  heldAt: null,
   muted: false,
   log: [],
 }));
@@ -57,11 +60,46 @@ let resumeTries = 0;
 let lastTime = 0;
 /** Where this clip last stopped part-way (-1: not yet): stopping there again means YouTube won't let it go on. */
 let lastStop = -1;
-let pendingAt: number | null = null;
+/**
+ * Where JorGu will carry on in a clip that stopped part-way: its queue item (by key: the queue can change meanwhile)
+ * and the time to start from. Set while a resume waits (error delay, the "ended" check, player not visible, or paused
+ * by the user meanwhile); any start clears it. Play, Pause, ±10 s and Previous act on it (review 2026-12-18).
+ */
+let hold: { key: string; at: number } | null = null;
 let resumeTimer = 0;
 let endTimer = 0;
+/** Seconds played steadily since the last resume (RESUME.steadyS gives the clip its tries back). */
+let steadyS = 0;
+/** The clip playing is a live stream, sampled while playing (the player's flag, checked 2026-12-21). */
+let liveNow = false;
 
 const setUi = (patch: Partial<PlayerUi>) => usePlayerUi.setState(patch);
+
+function setHold(h: { key: string; at: number } | null): void {
+  hold = h;
+  setUi({ heldAt: h ? h.at : null });
+}
+
+function cancelWaits(): void {
+  clearTimeout(resumeTimer);
+  clearTimeout(endTimer);
+  resumeTimer = 0;
+  endTimer = 0;
+}
+
+/** The held clip's place in the queue now (it moves when clips before it are removed), or -1 if it's gone. */
+function heldIndex(): number {
+  const key = hold?.key;
+  return key ? useQueue.getState().items.findIndex((it) => it.key === key) : -1;
+}
+
+/** Carry on in the held clip now (a tap: Play, the header button). False when there's nothing to carry on. */
+function playHeld(): boolean {
+  const i = heldIndex();
+  if (!hold || i < 0) return false;
+  playIndex(i, { auto: false, at: hold.at });
+  return true;
+}
 
 const STATE_NAME: Record<number, string> = { [-1]: 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
 const LOG_MAX = 30;
@@ -144,6 +182,14 @@ function ensurePlayer(): Promise<YTPlayer> {
               if (usePlayerUi.getState().status !== 'playing') return;
               const t = p.getCurrentTime();
               if (t > 0) lastTime = t;
+              liveNow = p.getVideoData?.()?.isLive === true;
+              // A minute of steady play after a drop: the next drop gets a full set of tries again.
+              if (resumeTries > 0 && ++steadyS >= RESUME.steadyS) {
+                note(`steady ${RESUME.steadyS}s: tries reset`);
+                resumeTries = 0;
+                lastStop = -1;
+                steadyS = 0;
+              }
             }, 1000);
             resolve(p);
           },
@@ -183,20 +229,21 @@ export function playIndex(index: number, opts: { auto: boolean; at?: number }): 
   const q = useQueue.getState();
   const item = q.items[index];
   if (!item) return;
-  clearTimeout(resumeTimer);
-  clearTimeout(endTimer);
+  cancelWaits();
   q.jump(index);
   if (opts.auto && !canAutoPlay()) {
-    pendingAt = opts.at ?? null;
+    setHold(opts.at !== undefined ? { key: item.key, at: opts.at } : null);
     setUi({ pendingNext: true });
     return;
   }
-  pendingAt = null;
+  setHold(null);
+  steadyS = 0;
   if (opts.at === undefined) {
     recordedId = '';
     resumeTries = 0;
     lastTime = 0;
     lastStop = -1;
+    liveNow = false;
   }
   const start = opts.at ?? item.start ?? 0;
   note(`load ${item.videoId} @${Math.floor(start)}`);
@@ -231,17 +278,30 @@ function advance(manual: boolean): void {
 
 function resumePendingIfVisible(): void {
   if (!usePlayerUi.getState().pendingNext || !canAutoPlay()) return;
-  playIndex(useQueue.getState().index, pendingAt !== null ? { auto: true, at: pendingAt } : { auto: true });
+  // The held clip, wherever it is now; if it was removed meanwhile, whatever is current, from its start.
+  const i = heldIndex();
+  if (hold && i >= 0) playIndex(i, { auto: true, at: hold.at });
+  else playIndex(useQueue.getState().index, { auto: true });
+}
+
+/** Header "Play next" / "Carry on" (it waited while the player wasn't visible): a tap starts it now. */
+export function playPending(): void {
+  if (!playHeld()) playIndex(useQueue.getState().index, { auto: false });
 }
 
 /** The clip stopped part-way: say so, then play it again from where it was (after `delay` ms). */
 function resume(at: number, delay: number): void {
-  const index = useQueue.getState().index;
+  const item = currentItem(useQueue.getState());
   const id = usePlayerUi.getState().videoId;
+  // One stop, one try: an error and an early "ended" for the same drop don't both count (review 2026-12-18).
+  if (resumeTimer && item && hold?.key === item.key) return;
+  clearTimeout(endTimer);
+  endTimer = 0;
   if (stuckAgain(lastStop, at)) {
     // Stopped at the same spot again: YouTube's own cut-off (about 1 minute in some browsers), not the connection.
     // Stop and say so; no skip, the next clip would stop the same way.
-    clearTimeout(resumeTimer);
+    cancelWaits();
+    setHold(null);
     note(`cut-off (stopped at ${Math.floor(lastStop)}s, then ${Math.floor(at)}s)`);
     noteView();
     setUi({ status: 'error' });
@@ -254,14 +314,22 @@ function resume(at: number, delay: number): void {
   }
   lastStop = at;
   resumeTries += 1;
+  steadyS = 0;
   note(`resume ${resumeTries}/${RESUME.maxTries} from ${Math.floor(at)}s`);
   noteView();
   useUi.getState().showToast({ message: 'toast.resuming' });
   clearTimeout(resumeTimer);
+  if (!item) return;
+  setHold({ key: item.key, at: resumeAt(at) });
   resumeTimer = window.setTimeout(() => {
-    // Another clip was picked meanwhile: leave it.
-    if (usePlayerUi.getState().videoId !== id || useQueue.getState().index !== index) return;
-    playIndex(index, { auto: true, at: resumeAt(at) });
+    resumeTimer = 0;
+    const i = heldIndex();
+    // The clip was removed or another one picked meanwhile: leave it (review 2026-12-18: not the next clip at this time).
+    if (!hold || i < 0 || i !== useQueue.getState().index || usePlayerUi.getState().videoId !== id) {
+      setHold(null);
+      return;
+    }
+    playIndex(i, { auto: true, at: hold.at });
   }, delay);
 }
 
@@ -322,14 +390,23 @@ function onState(state: number): void {
       ui.setYoutube({ playing: false });
       const now = player?.getCurrentTime() ?? 0;
       const at = now > 0 ? now : lastTime;
-      if (player && endedEarly(at, player.getDuration()) && resumeTries < RESUME.maxTries) {
-        // Not the clip's end: look again in a moment; if it's still stopped there, carry on from there.
+      const live = liveNow || player?.getVideoData?.()?.isLive === true;
+      if (player && afterEnded(at, player.getDuration(), live, resumeTries) === 'check') {
+        // Not the clip's end: look again in a moment; if it's still stopped, carry on from there.
+        const item = currentItem(useQueue.getState());
         const id = usePlayerUi.getState().videoId;
         clearTimeout(endTimer);
+        if (item && !resumeTimer) setHold({ key: item.key, at: resumeAt(at) });
         endTimer = window.setTimeout(() => {
+          endTimer = 0;
           if (!player || usePlayerUi.getState().videoId !== id) return;
           const s = player.getPlayerState();
-          if (s !== YT_STATE.ENDED) return onState(s);
+          // Going on after all (an ad ended, it buffered). Anything else (still ended, unstarted, cued) has stopped.
+          if (s === YT_STATE.PLAYING || s === YT_STATE.BUFFERING || s === YT_STATE.PAUSED) {
+            if (!resumeTimer) setHold(null);
+            if (usePlayerUi.getState().status === 'ended') onState(s);
+            return;
+          }
           resume(at, 0);
         }, RESUME.confirmMs);
         break;
@@ -345,6 +422,9 @@ function onState(state: number): void {
 function onError(code: number): void {
   const ui = useUi.getState();
   note(`error ${code}`);
+  // An "ended" check for the same drop is replaced by this error's resume (review 2026-12-18: one drop, one try).
+  clearTimeout(endTimer);
+  endTimer = 0;
   const videoId = usePlayerUi.getState().videoId ?? '';
   ui.setYoutube({ playing: false });
   const action = afterError(code, videoId !== '' && recordedId === videoId, resumeTries);
@@ -390,9 +470,13 @@ function onRateChange(rate: number): void {
 export function togglePlay(): void {
   const s = usePlayerUi.getState().status;
   if (player && (s === 'playing' || s === 'buffering')) {
+    cancelWaits();
+    setHold(null);
     player.pauseVideo();
     return;
   }
+  // Stopped part-way and waiting to carry on: Play carries on from there now (not from 0, not the next clip).
+  if (playHeld()) return;
   if (player && (s === 'paused' || s === 'cued')) {
     player.playVideo();
     return;
@@ -406,7 +490,18 @@ export function play(): void {
 }
 
 export function pause(): void {
-  if (player && usePlayerUi.getState().status === 'playing') player.pauseVideo();
+  const s = usePlayerUi.getState().status;
+  if (player && (s === 'playing' || s === 'buffering')) {
+    cancelWaits();
+    setHold(null);
+    player.pauseVideo();
+  } else if (hold) {
+    // Waiting to carry on after a drop: stay stopped; Play carries on from the same place.
+    cancelWaits();
+    setUi({ status: 'paused', pendingNext: false });
+    useUi.getState().setYoutube({ playing: false });
+    note('pause while waiting');
+  }
 }
 
 export function next(): void {
@@ -414,6 +509,17 @@ export function next(): void {
 }
 
 export function previous(): void {
+  if (hold) {
+    // Waiting to carry on: Previous acts on where the clip stopped, and the wait is over.
+    const i = heldIndex();
+    const at = hold.at;
+    const p = prevIndex(useQueue.getState());
+    cancelWaits();
+    setHold(null);
+    if (i >= 0 && (at > 3 || p === null)) playIndex(i, { auto: false, at: 0 });
+    else if (p !== null) playIndex(p, { auto: false });
+    return;
+  }
   if (player && player.getCurrentTime() > 3) {
     player.seekTo(0, true);
     return;
@@ -449,6 +555,12 @@ export function setSpeed(rate: number): void {
 
 /** Jump back or ahead (user request: ±10 s). Stays inside the video. */
 export function seekBy(seconds: number): void {
+  const i = heldIndex();
+  if (hold && i >= 0) {
+    // Waiting to carry on: start now, that much earlier or later than where it would have.
+    playIndex(i, { auto: false, at: Math.max(0, Math.floor(hold.at + seconds)) });
+    return;
+  }
   if (!player) return;
   const duration = player.getDuration() || 0;
   const to = Math.max(0, player.getCurrentTime() + seconds);
@@ -480,6 +592,13 @@ export function debugState() {
 export function debugPlayerEvent(kind: 'error' | 'ended', code = 5): void {
   if (kind === 'error') onError(code);
   else onState(YT_STATE.ENDED);
+}
+
+/** As if the connection dropped: "ended" part-way, then the player really stops (so the check finds it stopped). */
+export function debugStopPartWay(): void {
+  if (!player) return;
+  onState(YT_STATE.ENDED);
+  player.stopVideo();
 }
 
 export function debugSeekNearEnd(secondsBeforeEnd = 2): void {

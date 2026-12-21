@@ -45,8 +45,9 @@ const FEED_LIVE = [
   { ...clip('dQw4w9WgXcQ', 'Vlogger B live', 'Vlogger B', UCB, 2), duration: 0, live: 'live' },
   clip('kJQP7kiw5Fk', 'News C clip', 'News C', UCC, 3),
 ];
+// The first is a 24/7 stream of a channel you follow (News C) that New never shows (review 2026-12-18).
 const LIVE_TH = [
-  { ...v('9bZkp7q19f0', 'Thai news live', 'TV Thai'), live: 'live' },
+  { ...v('9bZkp7q19f0', 'Thai news live', 'News C'), channelId: UCC, live: 'live' },
   { ...v('OPf0YbXqDm0', 'Lofi radio 24/7', 'Radio'), live: 'live' },
 ];
 const SEARCH_WITH_SHORT = [v('OPf0YbXqDm0', 'From YouTube search', 'Mock Channel', 225), v('kffacxfA7G4', 'A Short in search', 'Mock Channel', 50)];
@@ -101,7 +102,7 @@ async function mockApi(page: Page, init: Partial<Mock> = {}): Promise<Mock> {
       case '/api/yt/search':
         return json({ items: url.searchParams.get('q') === 'shorts test' ? SEARCH_WITH_SHORT : SEARCH }, 200, 101);
       case '/api/yt/videos':
-        return json({ items: (url.searchParams.get('ids') ?? '').split(',').map((id) => v(id, `Title of ${id}`, 'Fetched channel')) }, 200, 1);
+        return json({ items: (url.searchParams.get('ids') ?? '').split(',').map((id) => LIVE_TH.find((x) => x.videoId === id) ?? v(id, `Title of ${id}`, 'Fetched channel')) }, 200, 1);
       case '/api/yt/live':
         return json({ items: LIVE_TH }, 200, 100);
       default:
@@ -637,9 +638,9 @@ test('Live: your channels live now, then live in Thailand; cached 15 min; tap pl
 
   const mine = page.getByTestId('lib-live-mine');
   await expect(page.getByTestId('lib-live-mine-section')).toContainText('Your channels');
-  await expect(mine.locator('li')).toHaveCount(1);
   await expect(mine).toContainText('Band A live now');
-  await expect(mine.getByTestId('lib-live')).toHaveText('LIVE');
+  await expect(mine).not.toContainText('Vlogger B live');
+  await expect(mine.getByTestId('lib-live').first()).toHaveText('LIVE');
   // New was read a moment ago: no second call for it.
   expect(countCalls(m, 'GET /api/yt/feed')).toBe(feedCalls);
 
@@ -654,6 +655,11 @@ test('Live: your channels live now, then live in Thailand; cached 15 min; tap pl
   await page.getByTestId('lib-tab-live').click();
   await expect(top).toContainText('Lofi radio 24/7');
   expect(countCalls(m, 'GET /api/yt/live')).toBe(1);
+  // A stream seen live in Live in Thailand from a channel you follow now shows in "Your channels" too, checked again
+  // with videos.list (1 unit); New alone never has it.
+  await expect(mine).toContainText('Thai news live');
+  await expect(mine.locator('li')).toHaveCount(2);
+  expect(m.calls).toContain('GET /api/yt/videos?ids=9bZkp7q19f0');
 
   // A tap plays that one, then the rest of the list after it (as in New and Trending).
   await top.locator('li').first().locator('button').first().click();

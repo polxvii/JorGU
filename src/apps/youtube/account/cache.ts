@@ -40,12 +40,28 @@ export async function put<T>(key: string, v: T): Promise<void> {
   }
 }
 
+/** Requests on their way, by key: a second caller (a tab left and opened again) waits for the same answer. */
+const inflight = new Map<string, Promise<unknown>>();
+
 export async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>, opts: { force?: boolean } = {}): Promise<Cached<T>> {
   const hit = await peek<T>(key);
   if (hit && !opts.force && Date.now() - hit.t < ttlMs) return { data: hit.v, at: hit.t, stale: false };
+  // Review 2026-12-18: leaving the Live tab and coming back before its search returned sent a second 100-unit search
+  // (or got "slow down"). Share the request already on its way.
+  let req = inflight.get(key) as Promise<T> | undefined;
+  if (!req) {
+    req = load().then(async (v) => {
+      await put(key, v);
+      return v;
+    });
+    inflight.set(key, req);
+    void req.then(
+      () => inflight.delete(key),
+      () => inflight.delete(key),
+    );
+  }
   try {
-    const v = await load();
-    await put(key, v);
+    const v = await req;
     return { data: v, at: Date.now(), stale: false };
   } catch (e) {
     if (hit && e instanceof ApiError && SERVE_STALE.has(e.code)) return { data: hit.v, at: hit.t, stale: true };

@@ -20,6 +20,8 @@ export const RESUME = {
    * 2026-12-18); trying again only creeps up to that point.
    */
   stuckS: 10,
+  /** Played steadily this long (seconds) after a resume: the clip gets its tries back (a long drive has many drops). */
+  steadyS: 60,
 } as const;
 
 /** The clip stopped again near where it stopped last time (`lastStop` < 0: first stop of this clip). */
@@ -28,6 +30,15 @@ export const stuckAgain = (lastStop: number, here: number) => lastStop >= 0 && h
 /** The player said "ended": was that the clip's real end? Unknown length (0) counts as the end. */
 export function endedEarly(time: number, duration: number): boolean {
   return duration > 0 && Number.isFinite(time) && duration - time > RESUME.earlyEndS;
+}
+
+/**
+ * The player said "ended": 'check' = part-way through (look again in a moment, then carry on), 'advance' = the real
+ * end. A live stream's end is its real end: its length is the time since it began and the viewer sits behind that
+ * (review 2026-12-18), so it never counts as part-way. Out of tries: on to the next clip as before.
+ */
+export function afterEnded(time: number, duration: number, live: boolean, tries: number): 'check' | 'advance' {
+  return !live && tries < RESUME.maxTries && endedEarly(time, duration) ? 'check' : 'advance';
 }
 
 /**

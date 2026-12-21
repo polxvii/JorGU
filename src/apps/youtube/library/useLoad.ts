@@ -4,6 +4,8 @@ import type { Cached } from '../account/cache';
 
 export interface LoadState<T> {
   data?: T;
+  /** When the data was fetched (ms): cached lists can be old. */
+  at?: number;
   stale: boolean;
   loading: boolean;
   error: string | null;
@@ -19,7 +21,7 @@ export function useLoad<T>(load: (force: boolean) => Promise<Cached<T>>): LoadSt
       const my = ++seq.current;
       load(force).then(
         (r) => {
-          if (my === seq.current) setState({ data: r.data, stale: r.stale, loading: false, error: null });
+          if (my === seq.current) setState({ data: r.data, at: r.at, stale: r.stale, loading: false, error: null });
         },
         (e: unknown) => {
           if (my === seq.current) setState((s) => ({ ...s, loading: false, error: e instanceof ApiError ? e.code : 'HTTP' }));

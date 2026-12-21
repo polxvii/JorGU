@@ -28,6 +28,7 @@ export interface SettingsActions {
   setCarShift: (shift: CarShift) => void;
   setContinueWith: (v: ContinueWith) => void;
   setHidePlayed: (on: boolean) => void;
+  setQueueHidePlayed: (on: boolean) => void;
   setHideUpTo: (seconds: HideUpTo) => void;
   setDockSize: (size: DockSize) => void;
   setMapMode: (mode: Settings['map']['mode']) => void;
@@ -96,6 +97,7 @@ export const useSettings = create<SettingsState>()(
       setCarShift: (carShift) => set((s) => ({ map: { ...s.map, carShift } })),
       setContinueWith: (continueWith) => set((s) => ({ youtube: { ...s.youtube, continueWith } })),
       setHidePlayed: (hidePlayed) => set((s) => ({ youtube: { ...s.youtube, hidePlayed } })),
+      setQueueHidePlayed: (queueHidePlayed) => set((s) => ({ youtube: { ...s.youtube, queueHidePlayed } })),
       setHideUpTo: (hideUpTo) => set((s) => ({ youtube: { ...s.youtube, hideUpTo } })),
       setDockSize: (dockSize) => set({ dockSize }),
       setMapMode: (mode) => set((s) => ({ map: { ...s.map, mode } })),

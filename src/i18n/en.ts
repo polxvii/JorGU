@@ -101,6 +101,8 @@ export const en = {
   'queue.repeatOne': 'One',
   'queue.shuffle': 'Shuffle',
   'queue.clear': 'Clear queue',
+  'queue.hidePlayed': 'Hide played',
+  'queue.playedHidden': '{count} played hidden',
   'queue.remove': 'Remove',
   'queue.nowPlaying': 'Now playing',
 

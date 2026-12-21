@@ -5,7 +5,7 @@ import { useUi } from '../../../features/settings/uiStore';
 import { useT } from '../../../i18n';
 import { Icon } from '../../../shell/Icon';
 import { loadPlaylistItems, loadPlaylists } from '../account/library';
-import { playList } from '../playActions';
+import { playFromPlaylist, playList } from '../playActions';
 import { skipReason, useSeen } from '../seenStore';
 import { useLoad } from './useLoad';
 import { LoadFrame, Thumb, VideoList } from './VideoList';
@@ -89,20 +89,7 @@ function PlaylistDetail({ playlist, onBack }: { playlist: PlaylistItem; onBack: 
           const off = all.filter(skip).length;
           return (
             <>
-              {list.length ? (
-                <VideoList
-                  testId="lib-playlist-items"
-                  items={list}
-                  onPlay={(i) => {
-                    playList(list, i);
-                    close();
-                  }}
-                />
-              ) : (
-                <p className="py-6 text-center text-text-dim" data-testid="lib-playlist-all-hidden">
-                  {t('library.allHidden')}
-                </p>
-              )}
+              {/* At the top, not under a long list (user 2026-12-21). */}
               {off > 0 && (
                 <button
                   type="button"
@@ -112,6 +99,20 @@ function PlaylistDetail({ playlist, onBack }: { playlist: PlaylistItem; onBack: 
                 >
                   {showAll ? t('library.hideAgain') : t('library.hiddenCount', { count: off })}
                 </button>
+              )}
+              {list.length ? (
+                <VideoList
+                  testId="lib-playlist-items"
+                  items={list}
+                  onPlay={(i) => {
+                    playFromPlaylist(list, i);
+                    close();
+                  }}
+                />
+              ) : (
+                <p className="py-6 text-center text-text-dim" data-testid="lib-playlist-all-hidden">
+                  {t('library.allHidden')}
+                </p>
               )}
             </>
           );

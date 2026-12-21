@@ -557,6 +557,8 @@ test('Playlists: clips played here are left out, "1 hidden · Show" brings them 
   expect(await ids()).toEqual([VIDEO_B, 'dQw4w9WgXcQ']);
   const show = page.getByTestId('lib-playlist-items-show-hidden');
   await expect(show).toContainText('1 hidden');
+  // Above the list, not under it (user 2026-12-21).
+  expect((await show.boundingBox())!.y).toBeLessThan((await items.boundingBox())!.y);
 
   await show.click();
   expect(await ids()).toEqual(ROAD.map((x) => x.videoId));
@@ -568,6 +570,16 @@ test('Playlists: clips played here are left out, "1 hidden · Show" brings them 
   await page.getByTestId('lib-play-all').click();
   await expect(page.getByTestId('library-sheet')).toHaveCount(0);
   expect((await queue(page)).items.map((i) => i.videoId)).toEqual([VIDEO_B, 'dQw4w9WgXcQ']);
+
+  // With "Myself" a tap in a playlist adds only that clip, not the playlist (user 2026-12-21).
+  await page.getByTestId('dock-settings').click();
+  await page.getByTestId('setting-auto-continue').locator('[data-value="off"]').click();
+  await page.getByTestId('sheet-close').click();
+  await page.getByTestId('yt-library').click();
+  await page.locator('[data-playlist-id="PLroadtrip0001"]').click();
+  await items.locator('li[data-video-id="dQw4w9WgXcQ"] button').first().click();
+  await expect(page.getByTestId('library-sheet')).toHaveCount(0);
+  await expect.poll(async () => (await queue(page)).items.map((i) => i.videoId)).toEqual([VIDEO_B, 'dQw4w9WgXcQ', 'dQw4w9WgXcQ']);
 });
 
 test('✓ Mark as played by hand: leaves New and playlists, Undo or ✓ again brings it back (user 2026-11-17)', async ({ page }) => {

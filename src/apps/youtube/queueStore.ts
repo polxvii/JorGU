@@ -10,6 +10,8 @@ export interface QueueItem {
   start?: number;
   /** Added by auto-continue (rest of the list a video was tapped in); replaced when another list is tapped. */
   auto?: boolean;
+  /** Tapped to play with "Myself" on: the next tap takes its place, so it doesn't stay in the queue. */
+  tapped?: boolean;
 }
 
 export type Repeat = 'off' | 'all' | 'one';
@@ -70,6 +72,12 @@ interface QueueActions {
   /** Replaces the auto-continue items after the current one with `items` (they are marked auto). */
   setAutoTail: (items: QueueItem[]) => void;
   addNext: (item: QueueItem) => void;
+  /**
+   * "Myself" (user 2026-12-21: "Myself still adds clips by itself"): the tapped clip plays in place of the clip
+   * tapped before it, if that's playing, else right after the current one; earlier taps leave the queue, so only
+   * clips added with + stay.
+   */
+  playTapped: (item: QueueItem) => void;
   jump: (index: number) => void;
   remove: (index: number) => void;
   setRepeat: (repeat: Repeat) => void;
@@ -119,6 +127,15 @@ export const useQueue = create<QueueState>()(
           const p = shifted.indexOf(s.index);
           const order = s.shuffle ? [...shifted.slice(0, p + 1), at, ...shifted.slice(p + 1)] : identity(items.length);
           return { items, order };
+        }),
+      playTapped: (item) =>
+        set((s) => {
+          const replace = s.items[s.index]?.tapped === true;
+          const at = replace ? s.index : s.items.length ? s.index + 1 : 0;
+          const spliced = [...s.items.slice(0, at), { ...item, tapped: true }, ...s.items.slice(replace ? at + 1 : at)];
+          const items = spliced.filter((it, i) => i === at || !it.tapped);
+          const index = spliced.slice(0, at).filter((it) => !it.tapped).length;
+          return { items, index, order: rebuildOrder({ items, index, shuffle: s.shuffle }) };
         }),
       jump: (index) => set((s) => (index >= 0 && index < s.items.length ? { index } : s)),
       remove: (index) =>

@@ -121,6 +121,8 @@ export interface Settings {
     continueWith: ContinueWith;
     /** New and Trending leave out clips played in JorGu (last 30 days); Search marks them. */
     hidePlayed: boolean;
+    /** Queue list leaves out the clips before the one playing (user 2026-12-21). */
+    queueHidePlayed: boolean;
     /** New and Trending hide clips up to this many seconds (user 2026-11-13: Shorts run to 3 min now). */
     hideUpTo: HideUpTo;
   };
@@ -150,7 +152,7 @@ export function defaultSettings(): Settings {
     },
     map: { mode: 'js', routeLine: true, follow: true, traffic: true, avoidTolls: false, avoidHighways: false, routeInfoAt: 'bottom', colors: 'day', carShift: { x: 0, y: 0 }, savedPlaces: [], recentDestinations: [] },
     web: { bookmarks: [], recent: [], viewModes: {}, desktopWidth: 1280, search: 'google', mini: { floating: null, at: null, w: 480, h: 320 } },
-    youtube: { miniPlayerSize: '356x200', miniCorner: 'auto', miniAt: null, miniWidth: null, playbackRate: 1, continueWith: 'list', hidePlayed: true, hideUpTo: 120 },
+    youtube: { miniPlayerSize: '356x200', miniCorner: 'auto', miniAt: null, miniWidth: null, playbackRate: 1, continueWith: 'list', hidePlayed: true, queueHidePlayed: false, hideUpTo: 120 },
     dockSize: 'normal',
     library: { feedChannelLimit: 50 },
   };

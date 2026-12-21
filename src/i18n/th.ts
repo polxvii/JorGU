@@ -104,6 +104,8 @@ export const th: Partial<Record<MessageKey, string>> = {
   'queue.repeatOne': 'คลิปเดียว',
   'queue.shuffle': 'สุ่มลำดับ',
   'queue.clear': 'ล้างคิว',
+  'queue.hidePlayed': 'ซ่อนที่เล่นแล้ว',
+  'queue.playedHidden': 'ซ่อนคลิปที่เล่นแล้ว {count} คลิป',
   'queue.remove': 'ลบ',
   'queue.nowPlaying': 'กำลังเล่น',
 

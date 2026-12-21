@@ -8,6 +8,7 @@ import { useSettings } from './settingsStore';
 import { CONTINUE_WITH, HIDE_UP_TO, type HideUpTo, type ThemeId } from './types';
 import { useSeen } from '../../apps/youtube/seenStore';
 import { setSpeed, usePlayerUi } from '../../apps/youtube/player';
+import { setAutoAdd } from '../../apps/youtube/playActions';
 import { SPEED_PRESETS, formatSpeed } from '../../apps/youtube/speed';
 import { AccountSection } from '../../apps/youtube/library/ConnectCard';
 import { mapsConfigured } from '../../apps/map/config';
@@ -183,7 +184,7 @@ export function SettingsSheet({ rect }: { rect: Rect }) {
         <Segmented
           testId="setting-auto-continue"
           value={s.youtube.continueWith}
-          onChange={(v) => s.setContinueWith(v as (typeof CONTINUE_WITH)[number])}
+          onChange={(v) => setAutoAdd(v as (typeof CONTINUE_WITH)[number])}
           options={CONTINUE_WITH.map((v) => ({ value: v, label: t(`settings.continue.${v}`) }))}
         />
         <p className="mt-1 px-1 text-[13px] text-text-dim">{t(`settings.continueHint.${s.youtube.continueWith}`)}</p>

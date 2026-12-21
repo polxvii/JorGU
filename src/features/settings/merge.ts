@@ -42,6 +42,7 @@ export function mergeSettings(persisted: unknown, current: Settings): Settings {
   if (yt.autoContinue === false && !(isPlainObject(persisted) && isPlainObject(persisted.youtube) && 'continueWith' in persisted.youtube)) yt.continueWith = 'off';
   delete yt.autoContinue;
   if (typeof merged.youtube.hidePlayed !== 'boolean') merged.youtube.hidePlayed = true;
+  if (typeof merged.youtube.queueHidePlayed !== 'boolean') merged.youtube.queueHidePlayed = false;
   if (!(HIDE_UP_TO as readonly number[]).includes(merged.youtube.hideUpTo)) merged.youtube.hideUpTo = 120;
   if (typeof merged.map.routeLine !== 'boolean') merged.map.routeLine = true;
   if (typeof merged.map.avoidTolls !== 'boolean') merged.map.avoidTolls = false;

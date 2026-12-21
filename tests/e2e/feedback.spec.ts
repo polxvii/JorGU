@@ -173,6 +173,21 @@ test('transport row: ±10 s and mute fit in the pane; on a narrow pane speed mov
   await expect(page.getByTestId('yt-back10')).toBeVisible();
   await page.getByTestId('yt-queue').click();
   for (const id of ['queue-back10', 'queue-forward10', 'queue-mute', 'queue-speed']) await expect(page.getByTestId(id)).toBeVisible();
+  // Hide played + Clear in the header fit a narrow sheet too (user 2026-12-21); they show once the queue has clips.
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'jorgu:queue',
+      JSON.stringify({ state: { items: [{ key: 'a', videoId: 'M7lc1UVf-VE' }, { key: 'b', videoId: 'aqz-KE-bpKQ' }], index: 1, repeat: 'off', shuffle: false, order: [0, 1] }, version: 1 }),
+    ),
+  );
+  await page.reload();
+  await page.getByTestId('yt-queue').click();
+  const sheet = (await page.getByTestId('queue-sheet').boundingBox())!;
+  for (const id of ['queue-hide-played', 'queue-clear']) {
+    const b = (await page.getByTestId(id).boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(sheet.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(sheet.x + sheet.width);
+  }
 });
 
 test('when the queue ends: rest of the list (default) / stop; no Mix (removed 2026-11-16)', async ({ page }) => {
@@ -195,10 +210,15 @@ test('when the queue ends: rest of the list (default) / stop; no Mix (removed 20
 
   await page.getByTestId('dock-settings').click();
   await page.getByTestId('setting-auto-continue').locator('[data-value="off"]').click();
+  // Switching to Myself drops what the list had added (user 2026-12-21: it kept playing them).
+  await expect.poll(() => queue(page)).toEqual(['One']);
   await page.getByTestId('sheet-close').click();
   await tap('Two');
-  // Old auto part gone; only the tapped video added after the current one.
+  // Only the tapped video, after the current one.
   await expect.poll(() => queue(page)).toEqual(['One', 'Two']);
+  // Another tap takes its place: taps don't pile up in the queue.
+  await tap('Three');
+  await expect.poll(() => queue(page)).toEqual(['One', 'Three']);
 
   // The queue has the same switch (user 2026-12-18), and Clear at the top, with Undo.
   await page.getByTestId('yt-queue').click();
@@ -208,11 +228,22 @@ test('when the queue ends: rest of the list (default) / stop; no Mix (removed 20
   const clear = sheet.getByTestId('queue-clear');
   const list = sheet.getByTestId('queue-list');
   expect((await clear.boundingBox())!.y).toBeLessThan((await list.boundingBox())!.y);
+  // Hide played sits next to Clear (user 2026-12-21): the clip before the one playing leaves the list, not the queue.
+  const hide = sheet.getByTestId('queue-hide-played');
+  expect(Math.abs((await hide.boundingBox())!.y - (await clear.boundingBox())!.y)).toBeLessThan(4);
+  await expect(list.locator('li')).toHaveCount(2);
+  await hide.click();
+  await expect(hide).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.locator('li')).toHaveCount(1);
+  await expect(list).toContainText('Three');
+  await expect(sheet.getByTestId('queue-played-hidden')).toBeVisible();
+  await hide.click();
+  await expect(list.locator('li')).toHaveCount(2);
   await clear.click();
   await expect.poll(() => queue(page)).toEqual([]);
   await expect(clear).toHaveCount(0);
   await page.getByTestId('toast-action').click();
-  await expect.poll(() => queue(page)).toEqual(['One', 'Two']);
+  await expect.poll(() => queue(page)).toEqual(['One', 'Three']);
   await page.getByTestId('sheet-close').click();
   await page.getByTestId('dock-settings').click();
   await expect(page.getByTestId('setting-auto-continue').locator('[data-value="list"]')).toHaveAttribute('aria-checked', 'true');

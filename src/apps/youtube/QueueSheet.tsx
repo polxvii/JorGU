@@ -7,6 +7,7 @@ import { Sheet } from '../../shell/Sheet';
 import type { Rect } from '../../shell/geometry';
 import { type Repeat, useQueue } from './queueStore';
 import { playIndex } from './player';
+import { setAutoAdd } from './playActions';
 import { SpeedButton } from './SpeedButton';
 import { MuteButton, SeekButton } from './TransportButtons';
 
@@ -17,8 +18,13 @@ export function QueueSheet({ rect }: { rect: Rect }) {
   const repeat = useQueue((s) => s.repeat);
   const shuffle = useQueue((s) => s.shuffle);
   const { setRepeat, toggleShuffle, remove, clear } = useQueue.getState();
+  const order = useQueue((s) => s.order);
   const continueWith = useSettings((s) => s.youtube.continueWith);
-  const setContinueWith = useSettings((s) => s.setContinueWith);
+  const hidePlayed = useSettings((s) => s.youtube.queueHidePlayed);
+  const setHidePlayed = useSettings((s) => s.setQueueHidePlayed);
+  // Played = before the current clip in play order (shuffle included). Hidden from the list only, still in the queue.
+  const played = new Set(order.slice(0, Math.max(0, order.indexOf(index))));
+  const anyPlayed = played.size > 0;
   // Clear sits in the header, always in reach (user 2026-12-18); one tap empties the queue, so it can be undone.
   const clearAll = () => {
     const { items: before, index: at, order } = useQueue.getState();
@@ -37,15 +43,28 @@ export function QueueSheet({ rect }: { rect: Rect }) {
       testId="queue-sheet"
       actions={
         items.length > 0 && (
-          <button
-            type="button"
-            data-testid="queue-clear"
-            onClick={clearAll}
-            className="flex h-12 shrink-0 items-center gap-1 rounded-xl bg-bg px-3 text-[15px] font-semibold text-danger"
-          >
-            <Icon name="trash" size={20} />
-            {t('queue.clear')}
-          </button>
+          <>
+            {/* Next to Clear (user 2026-12-21): hide the clips already played from the list. */}
+            <button
+              type="button"
+              aria-pressed={hidePlayed}
+              data-testid="queue-hide-played"
+              onClick={() => setHidePlayed(!hidePlayed)}
+              className={`flex h-12 shrink-0 items-center gap-1 rounded-xl px-3 text-[15px] font-semibold ${hidePlayed ? 'bg-accent text-on-accent' : 'bg-bg text-text'}`}
+            >
+              <Icon name="hide" size={20} />
+              {t('queue.hidePlayed')}
+            </button>
+            <button
+              type="button"
+              data-testid="queue-clear"
+              onClick={clearAll}
+              className="flex h-12 shrink-0 items-center gap-1 rounded-xl bg-bg px-3 text-[15px] font-semibold text-danger"
+            >
+              <Icon name="trash" size={20} />
+              {t('queue.clear')}
+            </button>
+          </>
         )
       }
     >
@@ -94,7 +113,7 @@ export function QueueSheet({ rect }: { rect: Rect }) {
               role="radio"
               aria-checked={continueWith === v}
               data-value={v}
-              onClick={() => setContinueWith(v)}
+              onClick={() => setAutoAdd(v)}
               className={`min-h-12 flex-1 rounded-xl text-[15px] font-semibold ${continueWith === v ? 'bg-accent text-on-accent' : 'bg-bg text-text'}`}
             >
               {t(`settings.continue.${v}`)}
@@ -103,11 +122,16 @@ export function QueueSheet({ rect }: { rect: Rect }) {
         </div>
       </div>
 
+      {hidePlayed && anyPlayed && (
+        <p className="px-1 pt-2 text-center text-[13px] text-text-dim" data-testid="queue-played-hidden">
+          {t('queue.playedHidden', { count: played.size })}
+        </p>
+      )}
       {items.length === 0 ? (
         <p className="px-1 py-6 text-center text-text-dim">{t('queue.empty')}</p>
       ) : (
         <ol className="mt-2 flex flex-col gap-1" data-testid="queue-list">
-          {items.map((it, i) => (
+          {items.map((it, i) => hidePlayed && played.has(i) ? null : (
             <li key={it.key} className={`flex items-center gap-1 rounded-xl ${i === index ? 'bg-accent text-on-accent' : 'bg-bg text-text'}`}>
               <button
                 type="button"

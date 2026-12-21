@@ -77,6 +77,17 @@ function VideoPanel({ load, testId, empty, rank = false, header }: {
         return (
           <>
             {header}
+            {/* At the top, not under a long list (user 2026-12-21). */}
+            {(off > 0 || showAll) && (
+              <button
+                type="button"
+                data-testid={`${testId}-show-hidden`}
+                onClick={() => setShowAll(!showAll)}
+                className="min-h-12 rounded-xl bg-bg px-3 text-[14px] font-semibold text-text-dim"
+              >
+                {showAll ? t('library.hideAgain') : t('library.hiddenCount', { count: off })}
+              </button>
+            )}
             {items.length ? (
               <VideoList
                 testId={testId}
@@ -89,16 +100,6 @@ function VideoPanel({ load, testId, empty, rank = false, header }: {
               />
             ) : (
               <p className="py-6 text-center text-text-dim">{t(empty)}</p>
-            )}
-            {(off > 0 || showAll) && (
-              <button
-                type="button"
-                data-testid={`${testId}-show-hidden`}
-                onClick={() => setShowAll(!showAll)}
-                className="min-h-12 rounded-xl bg-bg px-3 text-[14px] font-semibold text-text-dim"
-              >
-                {showAll ? t('library.hideAgain') : t('library.hiddenCount', { count: off })}
-              </button>
             )}
           </>
         );

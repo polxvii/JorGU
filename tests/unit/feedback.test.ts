@@ -35,6 +35,24 @@ describe('auto-continue queue', () => {
     q.setAutoTail([makeItem('z')]);
     expect(ids()).toEqual(['a', 'b*', 'z*']);
   });
+
+  it('"Myself": a tapped clip takes the place of the last tap, so only + clips stay (user 2026-12-21)', () => {
+    const q = useQueue.getState();
+    const now = () => useQueue.getState().items[useQueue.getState().index]?.videoId;
+    q.playTapped(makeItem('t1'));
+    expect(ids()).toEqual(['t1']);
+    q.addToEnd([makeItem('m1'), makeItem('m2')]);
+    // Tapped while t1 plays: t2 replaces it, the + clips stay after it.
+    q.playTapped(makeItem('t2'));
+    expect(ids()).toEqual(['t2', 'm1', 'm2']);
+    expect(now()).toBe('t2');
+    // On to m1 (a + clip), then a tap: right after m1, and the earlier tap t2 leaves the queue.
+    q.jump(1);
+    q.playTapped(makeItem('t3'));
+    expect(ids()).toEqual(['m1', 't3', 'm2']);
+    expect(now()).toBe('t3');
+    expect(useQueue.getState().order).toEqual([0, 1, 2]);
+  });
 });
 
 describe('Recently', () => {

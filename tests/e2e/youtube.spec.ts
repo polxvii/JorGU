@@ -137,27 +137,44 @@ test('a clip that stops part-way carries on from where it was, not the next clip
   await page.getByTestId('paste-input').fill(`https://youtu.be/${VIDEO_B}`);
   await page.getByTestId('paste-queue').click();
   const index = () => page.evaluate(() => window.__jorgu!.queue().index);
-  await expect.poll(async () => (await yt(page)).time, { timeout: 30_000 }).toBeGreaterThan(8);
-
-  // A dropped stream part-way (the player's error 5): a note beside the player, then the same clip from about there.
-  await page.evaluate(() => window.__jorgu!.playerEvent('error', 5));
-  await expect(page.getByTestId('toast')).toContainText('Carrying on from where it stopped');
-  await expectPlayerClear(page);
-  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
-  expect(await index()).toBe(0);
-  expect((await yt(page)).time).toBeGreaterThan(5);
+  await expect.poll(async () => (await yt(page)).time, { timeout: 30_000 }).toBeGreaterThan(4);
 
   // "Ended" part-way while the clip in fact goes on (as after an ad): it keeps playing, the buttons show it.
   await page.evaluate(() => window.__jorgu!.playerEvent('ended'));
   await expect(page.getByTestId('yt-toggle')).toHaveAttribute('aria-label', 'Pause', { timeout: 10_000 });
   expect(await index()).toBe(0);
   await expect.poll(async () => (await yt(page)).state, { timeout: 10_000 }).toBe(PLAYING);
-  // (The real end still moves on: speed and end-of-queue tests above and below, and resume.test.ts.)
+  // (A clip's real end moving on: the "stopped part-way" test below, and resume.test.ts.)
+  await expect.poll(async () => (await yt(page)).time, { timeout: 30_000 }).toBeGreaterThan(8);
 
-  // Stopped again at the same spot: YouTube's own cut-off (about 1 minute, 2026-12-18), not the connection. It says
-  // so, with a link to YouTube, and neither tries again nor skips.
+  // A dropped stream part-way (the player's error 5): a note beside the player, then the same clip from about there.
   await page.evaluate(() => window.__jorgu!.playerEvent('error', 5));
-  await expect(page.getByTestId('toast')).toContainText('stopped this clip at about 1 minute');
+  await expect(page.getByTestId('toast')).toContainText('Carrying on from where it stopped');
+  await expectPlayerClear(page);
+  // The made-up error leaves the real player playing: wait out the resume's delay (resume.ts RESUME.delayMs).
+  await page.waitForTimeout(3000);
+  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
+  expect(await index()).toBe(0);
+  expect((await yt(page)).time).toBeGreaterThan(5);
+
+  // Stopped again at the same spot: YouTube's own cut-off, not the connection (car log 2026-12-24: exactly 60.0 s, and
+  // again after a reload in the same player). It carries on in a new player: a new iframe, still one, same place.
+  const rect = await box(page, 'iframe[data-jorgu="youtube-player"]');
+  const FRAME = 'iframe[data-jorgu="youtube-player"]';
+  await page.evaluate((sel) => Object.assign(document.querySelector(sel)!, { __old: true }), FRAME);
+  await page.evaluate(() => window.__jorgu!.playerEvent('error', 5));
+  await expect
+    .poll(() => page.evaluate((sel) => { const el = document.querySelector(sel); return !!el && !('__old' in el); }, FRAME), { timeout: 30_000 })
+    .toBe(true);
+  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
+  await expect(page.locator('iframe[data-jorgu="youtube-player"]')).toHaveCount(1);
+  expect(await box(page, 'iframe[data-jorgu="youtube-player"]')).toEqual(rect);
+  expect(await index()).toBe(0);
+  await expectPlayerClear(page);
+
+  // Stopped there in the new player too: it stops and says so, with a link to YouTube; no skip, no more tries by itself.
+  await page.evaluate(() => window.__jorgu!.playerEvent('error', 5));
+  await expect(page.getByTestId('toast')).toContainText('stopped this clip at 1 minute');
   await expect(page.getByTestId('toast').locator('a')).toHaveAttribute('href', new RegExp(`watch\\?v=${VIDEO_A}&t=\\d+s`));
   await page.waitForTimeout(4000);
   expect(await index()).toBe(0);
@@ -169,12 +186,22 @@ test('a clip that stops part-way carries on from where it was, not the next clip
   await log.locator('summary').click();
   await expect(log).toContainText('error 5');
   await expect(log).toContainText('resume 1/3');
+  await expect(log).toContainText(/resume 2\/3 from \d+s in a new player/);
+  await expect(log).toContainText('new player');
   await expect(log).toContainText('cut-off');
   // Where it was shown, for the car-screen-only cut-off (2026-12-18): page size, player size, visible.
   await expect(log).toContainText(/view \d+x\d+ dpr [\d.]+ zoom [\d.?]+ player \d+x\d+ visible/);
   const text = (await log.locator('pre').textContent()) ?? '';
-  expect(text).not.toContain('resume 2/3');
+  expect(text).not.toContain('resume 3/3');
   expect(text.slice(text.indexOf('cut-off'))).not.toContain(' load ');
+  await page.getByTestId('sheet-close').click();
+
+  // ▶ tries again (in a new player), from where it stopped (each try steps back 2 s), not from 0.
+  await page.getByTestId('yt-toggle').click();
+  await expect.poll(async () => (await yt(page)).state, { timeout: 45_000 }).toBe(PLAYING);
+  expect((await yt(page)).time).toBeGreaterThan(2);
+  expect(await index()).toBe(0);
+  await expect(page.locator('iframe[data-jorgu="youtube-player"]')).toHaveCount(1);
   await expectPlayerClear(page);
 });
 

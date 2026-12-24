@@ -8,6 +8,7 @@ export interface YTPlayer {
   /** Not in the typed docs list but documented in the player object; title/author of the loaded video. */
   getVideoData?(): { video_id?: string; title?: string; author?: string; isLive?: boolean } | undefined;
   stopVideo(): void;
+  destroy(): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   getPlayerState(): number;
   getCurrentTime(): number;

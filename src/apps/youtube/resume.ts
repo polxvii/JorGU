@@ -22,7 +22,19 @@ export const RESUME = {
   stuckS: 10,
   /** Played steadily this long (seconds) after a resume: the clip gets its tries back (a long drive has many drops). */
   steadyS: 60,
+  /**
+   * YouTube's own cut-off point. Car log 2026-12-24 (AsCar, player visible, phone not locked): the stream stopped at
+   * exactly 60.0 s, then again at 60.0 s after a reload from 57 s in the same player; it comes and goes.
+   */
+  cutOffS: 60,
+  /** Buffering at the cut-off point this long (ms) counts as stopped: the player's error 5 only comes 15 s later. */
+  cutOffStallMs: 5000,
+  /** New players (a new iframe) tried by themselves per clip at the cut-off; after that, Play tries again. */
+  freshMax: 1,
 } as const;
+
+/** At YouTube's 1-minute cut-off point (within 1.5 s). */
+export const atCutOff = (t: number) => Math.abs(t - RESUME.cutOffS) <= 1.5;
 
 /** The clip stopped again near where it stopped last time (`lastStop` < 0: first stop of this clip). */
 export const stuckAgain = (lastStop: number, here: number) => lastStop >= 0 && here - lastStop < RESUME.stuckS;

@@ -1,6 +1,6 @@
 // A clip that stops part-way carries on from where it was (resume.ts; user 2026-12-16).
 import { describe, expect, it } from 'vitest';
-import { RESUME, afterEnded, afterError, endedEarly, resumeAt, stuckAgain } from '../../src/apps/youtube/resume';
+import { RESUME, afterEnded, afterError, atCutOff, endedEarly, resumeAt, stuckAgain } from '../../src/apps/youtube/resume';
 
 describe('resume a clip that stopped part-way', () => {
   it('"ended" well before the end is not the end; near the end, or with no length known, it is', () => {
@@ -18,6 +18,14 @@ describe('resume a clip that stopped part-way', () => {
     // A live stream: its length is the time since it began and the viewer sits behind it, so "ended" is its end.
     expect(afterEnded(12_468_300, 12_468_320, true, 0)).toBe('advance');
     expect(afterEnded(120, 600, false, RESUME.maxTries)).toBe('advance');
+  });
+
+  it('YouTube\'s 1-minute cut-off point (car log 2026-12-24: exactly 60.0 s)', () => {
+    expect(atCutOff(60)).toBe(true);
+    expect(atCutOff(59.6)).toBe(true);
+    expect(atCutOff(61.4)).toBe(true);
+    expect(atCutOff(57)).toBe(false);
+    expect(atCutOff(125)).toBe(false);
   });
 
   it('a dropped stream part-way tries the same clip again, up to the limit, then skips', () => {

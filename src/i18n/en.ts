@@ -112,7 +112,7 @@ export const en = {
   'toast.removed': 'Skipped: video removed or private',
   'toast.cantPlay': "Skipped: this video can't be played here",
   'toast.resuming': 'Connection dropped · Carrying on from where it stopped',
-  'toast.ytCutOff': "YouTube stopped this clip at about 1 minute · it won't let it play on in this browser",
+  'toast.ytCutOff': 'YouTube stopped this clip at 1 minute, in a new player too · tap ▶ to try again',
   'toast.hidden': 'Hidden: {title}',
   'toast.markedPlayed': 'Marked as played: {title}',
   'toast.muteChannel': 'Hide channel',

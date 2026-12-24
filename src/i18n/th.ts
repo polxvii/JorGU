@@ -115,7 +115,7 @@ export const th: Partial<Record<MessageKey, string>> = {
   'toast.removed': 'ข้ามแล้ว: วิดีโอถูกลบหรือเป็นส่วนตัว',
   'toast.cantPlay': 'ข้ามแล้ว: เล่นวิดีโอนี้ที่นี่ไม่ได้',
   'toast.resuming': 'สัญญาณขาดช่วง · เล่นต่อจากเดิม',
-  'toast.ytCutOff': 'YouTube หยุดคลิปนี้ที่ราว 1 นาที · ไม่ยอมให้เล่นต่อในเบราว์เซอร์นี้',
+  'toast.ytCutOff': 'YouTube หยุดคลิปนี้ที่ 1 นาที แม้เปิดตัวเล่นใหม่แล้ว · กด ▶ เพื่อลองอีกครั้ง',
   'toast.hidden': 'ซ่อนแล้ว: {title}',
   'toast.markedPlayed': 'ทำเครื่องหมายว่าดูแล้ว: {title}',
   'toast.muteChannel': 'ซ่อนทั้งช่อง',

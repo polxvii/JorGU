@@ -7,7 +7,7 @@ import { useUi } from '../../features/settings/uiStore';
 import { type YTPlayer, YT_STATE, loadIframeApi } from './iframeApi';
 import { useHistory } from './historyStore';
 import { type QueueItem, currentItem, nextIndex, prevIndex, useQueue } from './queueStore';
-import { RESUME, afterEnded, afterError, resumeAt, stuckAgain } from './resume';
+import { RESUME, afterEnded, afterError, atCutOff, resumeAt, stuckAgain } from './resume';
 import { useSeen } from './seenStore';
 import { applicableRate, nextSpeed } from './speed';
 
@@ -65,17 +65,28 @@ let lastStop = -1;
  * and the time to start from. Set while a resume waits (error delay, the "ended" check, player not visible, or paused
  * by the user meanwhile); any start clears it. Play, Pause, ±10 s and Previous act on it (review 2026-12-18).
  */
-let hold: { key: string; at: number } | null = null;
+let hold: Hold | null = null;
 let resumeTimer = 0;
 let endTimer = 0;
 /** Seconds played steadily since the last resume (RESUME.steadyS gives the clip its tries back). */
 let steadyS = 0;
 /** The clip playing is a live stream, sampled while playing (the player's flag, checked 2026-12-21). */
 let liveNow = false;
+/** The player's 1-second sampler (one per player). */
+let ticker = 0;
+/** New players tried for this clip at YouTube's cut-off (RESUME.freshMax by themselves). */
+let freshTries = 0;
+/** When the player started buffering (0: not buffering): stuck at the cut-off point = stopped. */
+let bufferingSince = 0;
+/** This clip hit the cut-off and JorGu stopped: later errors from the old play are only logged. */
+let cutOff = false;
+
+/** `fresh`: carry on in a new player (YouTube's cut-off; a reload in the same player stops at the same spot). */
+type Hold = { key: string; at: number; fresh?: boolean };
 
 const setUi = (patch: Partial<PlayerUi>) => usePlayerUi.setState(patch);
 
-function setHold(h: { key: string; at: number } | null): void {
+function setHold(h: Hold | null): void {
   hold = h;
   setUi({ heldAt: h ? h.at : null });
 }
@@ -97,8 +108,49 @@ function heldIndex(): number {
 function playHeld(): boolean {
   const i = heldIndex();
   if (!hold || i < 0) return false;
-  playIndex(i, { auto: false, at: hold.at });
+  startHeld(i, hold.at, false);
   return true;
+}
+
+/** Start the held clip at `at`: in a new player when that's what the hold says. */
+function startHeld(index: number, at: number, auto: boolean): void {
+  if (hold?.fresh) freshPlayer(index, at, auto);
+  else playIndex(index, { auto, at });
+}
+
+/**
+ * Carry on in a brand-new player: a new iframe in the same host (nothing moved or restyled; the host stays where the
+ * layout put it). YouTube's 1-minute cut-off comes and goes in the car, and a reload in the same player stops at the
+ * same spot (log 2026-12-24); a new player gets a new try. The old player is destroyed first.
+ */
+function freshPlayer(index: number, at: number, auto: boolean): void {
+  const item = useQueue.getState().items[index];
+  if (!item) return;
+  if (auto && !canAutoPlay()) {
+    cancelWaits();
+    useQueue.getState().jump(index);
+    setHold({ key: item.key, at, fresh: true });
+    setUi({ pendingNext: true });
+    return;
+  }
+  const old = player;
+  let frame: HTMLIFrameElement | null = null;
+  try {
+    frame = old?.getIframe() ?? null;
+  } catch {
+    /* not ready */
+  }
+  player = null;
+  creating = null;
+  clearInterval(ticker);
+  try {
+    old?.destroy();
+  } catch {
+    /* already gone */
+  }
+  frame?.remove();
+  note('new player');
+  playIndex(index, { auto, at });
 }
 
 const STATE_NAME: Record<number, string> = { [-1]: 'unstarted', 0: 'ended', 1: 'playing', 2: 'paused', 3: 'buffering', 5: 'cued' };
@@ -174,12 +226,27 @@ function ensurePlayer(): Promise<YTPlayer> {
               iframeLoads += 1;
             });
             let lastTick = Date.now();
-            window.setInterval(() => {
+            if (usePlayerUi.getState().muted) p.mute();
+            clearInterval(ticker);
+            ticker = window.setInterval(() => {
               const now = Date.now();
               // The page's timers stopped for a while (phone locked, app in the background): worth seeing in the log.
               if (now - lastTick > 3000) note(`page paused ${Math.round((now - lastTick) / 1000)}s`);
               lastTick = now;
-              if (usePlayerUi.getState().status !== 'playing') return;
+              const status = usePlayerUi.getState().status;
+              // Buffering for good at the 1-minute point: YouTube's cut-off. Act now, not when error 5 comes 15 s later.
+              if (status === 'buffering' && bufferingSince && now - bufferingSince >= RESUME.cutOffStallMs && !resumeTimer && !cutOff) {
+                const t = p.getCurrentTime();
+                if (atCutOff(t) && resumeTries < RESUME.maxTries) {
+                  bufferingSince = 0;
+                  note(`stalled at ${t.toFixed(1)}s`);
+                  setUi({ status: 'error' });
+                  useUi.getState().setYoutube({ playing: false });
+                  resume(Math.max(t, lastTime), 0);
+                  return;
+                }
+              }
+              if (status !== 'playing') return;
               const t = p.getCurrentTime();
               if (t > 0) lastTime = t;
               liveNow = p.getVideoData?.()?.isLive === true;
@@ -238,12 +305,15 @@ export function playIndex(index: number, opts: { auto: boolean; at?: number }): 
   }
   setHold(null);
   steadyS = 0;
+  bufferingSince = 0;
+  cutOff = false;
   if (opts.at === undefined) {
     recordedId = '';
     resumeTries = 0;
     lastTime = 0;
     lastStop = -1;
     liveNow = false;
+    freshTries = 0;
   }
   const start = opts.at ?? item.start ?? 0;
   note(`load ${item.videoId} @${Math.floor(start)}`);
@@ -280,7 +350,7 @@ function resumePendingIfVisible(): void {
   if (!usePlayerUi.getState().pendingNext || !canAutoPlay()) return;
   // The held clip, wherever it is now; if it was removed meanwhile, whatever is current, from its start.
   const i = heldIndex();
-  if (hold && i >= 0) playIndex(i, { auto: true, at: hold.at });
+  if (hold && i >= 0) startHeld(i, hold.at, true);
   else playIndex(useQueue.getState().index, { auto: true });
 }
 
@@ -297,13 +367,17 @@ function resume(at: number, delay: number): void {
   if (resumeTimer && item && hold?.key === item.key) return;
   clearTimeout(endTimer);
   endTimer = 0;
-  if (stuckAgain(lastStop, at)) {
-    // Stopped at the same spot again: YouTube's own cut-off (about 1 minute in some browsers), not the connection.
-    // Stop and say so; no skip, the next clip would stop the same way.
+  const stuck = stuckAgain(lastStop, at);
+  // At the 1-minute point, or stopped at the same spot again: YouTube's own cut-off, which comes and goes. A reload in
+  // the same player stops there again (car log 2026-12-24), so carry on in a new player.
+  const fresh = (stuck || atCutOff(at)) && freshTries < RESUME.freshMax;
+  if (stuck && !fresh) {
+    // Still cut off: stop and say so; no skip, the next clip would likely stop the same way. Play tries a new player.
     cancelWaits();
-    setHold(null);
+    cutOff = true;
     note(`cut-off (stopped at ${Math.floor(lastStop)}s, then ${Math.floor(at)}s)`);
     noteView();
+    setHold(item ? { key: item.key, at: resumeAt(at), fresh: true } : null);
     setUi({ status: 'error' });
     useUi.getState().setYoutube({ playing: false });
     useUi.getState().showToast({
@@ -312,15 +386,16 @@ function resume(at: number, delay: number): void {
     });
     return;
   }
+  if (fresh) freshTries += 1;
   lastStop = at;
   resumeTries += 1;
   steadyS = 0;
-  note(`resume ${resumeTries}/${RESUME.maxTries} from ${Math.floor(at)}s`);
+  note(`resume ${resumeTries}/${RESUME.maxTries} from ${Math.floor(at)}s${fresh ? ' in a new player' : ''}`);
   noteView();
   useUi.getState().showToast({ message: 'toast.resuming' });
   clearTimeout(resumeTimer);
   if (!item) return;
-  setHold({ key: item.key, at: resumeAt(at) });
+  setHold({ key: item.key, at: resumeAt(at), ...(fresh ? { fresh: true } : {}) });
   resumeTimer = window.setTimeout(() => {
     resumeTimer = 0;
     const i = heldIndex();
@@ -329,7 +404,7 @@ function resume(at: number, delay: number): void {
       setHold(null);
       return;
     }
-    playIndex(i, { auto: true, at: hold.at });
+    startHeld(i, hold.at, true);
   }, delay);
 }
 
@@ -348,6 +423,7 @@ function applySavedRate(): void {
 function onState(state: number): void {
   const ui = useUi.getState();
   note(STATE_NAME[state] ?? `state ${state}`);
+  if (state !== YT_STATE.BUFFERING) bufferingSince = 0;
   // The player's own volume control can mute too; keep our button in step.
   if (player) setUi({ muted: player.isMuted() });
   switch (state) {
@@ -375,6 +451,7 @@ function onState(state: number): void {
       }
       break;
     case YT_STATE.BUFFERING:
+      if (!bufferingSince) bufferingSince = Date.now();
       setUi({ status: 'buffering' });
       break;
     case YT_STATE.PAUSED:
@@ -422,6 +499,8 @@ function onState(state: number): void {
 function onError(code: number): void {
   const ui = useUi.getState();
   note(`error ${code}`);
+  // Already stopped at the cut-off: the old play's later errors change nothing.
+  if (cutOff) return;
   // An "ended" check for the same drop is replaced by this error's resume (review 2026-12-18: one drop, one try).
   clearTimeout(endTimer);
   endTimer = 0;
@@ -514,10 +593,13 @@ export function previous(): void {
     const i = heldIndex();
     const at = hold.at;
     const p = prevIndex(useQueue.getState());
+    if (i >= 0 && (at > 3 || p === null)) {
+      startHeld(i, 0, false);
+      return;
+    }
     cancelWaits();
     setHold(null);
-    if (i >= 0 && (at > 3 || p === null)) playIndex(i, { auto: false, at: 0 });
-    else if (p !== null) playIndex(p, { auto: false });
+    if (p !== null) playIndex(p, { auto: false });
     return;
   }
   if (player && player.getCurrentTime() > 3) {
@@ -558,7 +640,7 @@ export function seekBy(seconds: number): void {
   const i = heldIndex();
   if (hold && i >= 0) {
     // Waiting to carry on: start now, that much earlier or later than where it would have.
-    playIndex(i, { auto: false, at: Math.max(0, Math.floor(hold.at + seconds)) });
+    startHeld(i, Math.max(0, Math.floor(hold.at + seconds)), false);
     return;
   }
   if (!player) return;

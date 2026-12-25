@@ -5,6 +5,7 @@ import { type Env, authEnv } from './lib/env';
 import { RateLimiter, assertNotCrossSite, frameCheck } from './lib/frameCheck';
 import { authorizationUrl, exchangeCode, pkceChallenge, profileFromIdToken, revokeToken } from './lib/google';
 import { HttpError, assertSameOrigin, clearCookie, cookie, json, readCookie, redirect } from './lib/http';
+import { expandMapsLink } from './lib/mapsLink';
 import { STATE_COOKIE, SessionContext } from './lib/session';
 import * as yt from './lib/yt';
 
@@ -17,6 +18,7 @@ const CHANNEL_ID = /^UC[A-Za-z0-9_-]{22}$/;
 const SEARCH_GAP_MS = 1000;
 const STATE_MAX_AGE = 600;
 const frameCheckLimiter = new RateLimiter(10, 60_000);
+const mapsLinkLimiter = new RateLimiter(20, 60_000);
 
 /** Reports only whether SESSION_SECRET is usable (32 bytes, base64) — never its value. */
 function sessionSecretStatus(value: string | undefined): string {
@@ -185,10 +187,27 @@ async function handleFrameCheck(req: Request, url: URL, env: Env): Promise<Respo
   }
 }
 
+/** "Where to?" paste (§7.3): where a short Google Maps link points. Needs no account. */
+async function handleMapsExpand(req: Request, url: URL): Promise<Response> {
+  if (req.method !== 'GET') return json({ code: 'METHOD_NOT_ALLOWED' }, 405);
+  try {
+    assertNotCrossSite(req);
+    const target = url.searchParams.get('url') ?? '';
+    if (!target || target.length > 512) throw new HttpError(400, 'BAD_URL');
+    if (!mapsLinkLimiter.take(req.headers.get('CF-Connecting-IP') ?? 'local')) throw new HttpError(429, 'SLOW_DOWN');
+    return json({ url: await expandMapsLink(target) });
+  } catch (e) {
+    if (e instanceof HttpError) return json({ code: e.code, ...e.extra }, e.status);
+    console.error(`maps-expand error: ${(e as Error)?.message ?? 'unknown'}`);
+    return json({ code: 'INTERNAL' }, 500);
+  }
+}
+
 export async function handleApi(req: Request, env: Env): Promise<Response> {
   const url = new URL(req.url);
   if (url.pathname === '/api/health') return health(env);
   if (url.pathname === '/api/frame-check') return handleFrameCheck(req, url, env);
+  if (url.pathname === '/api/maps/expand') return handleMapsExpand(req, url);
   const route = routes[url.pathname];
   if (!route) return json({ code: 'NOT_FOUND' }, 404);
   if (req.method !== route.method) return json({ code: 'METHOD_NOT_ALLOWED' }, 405);

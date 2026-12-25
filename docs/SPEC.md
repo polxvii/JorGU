@@ -77,7 +77,7 @@
 1. Read this whole file first. Build milestone by milestone (§16). After each milestone, run it, summarize what works and what doesn't, and wait for the user to review before continuing.
 2. Build from scratch. Do not copy code, JS bundles, or assets from duoscreen.vercel.app or from any repository that claims to clone it. Use the original only as a UX reference.
 3. If screenshots exist in `docs/reference/`, use them as the layout reference.
-4. Use official Google/YouTube APIs only. No scraping YouTube pages, no InnerTube/`youtubei`, no Invidious/Piped, no unofficial endpoints (including the Google Translate TTS endpoint). No proxy that strips framing headers from third-party sites (§9.4).
+4. Use official Google/YouTube APIs only. No scraping YouTube pages, no InnerTube/`youtubei`, no Invidious/Piped, no unofficial endpoints (including the Google Translate TTS endpoint). No proxy that strips framing headers from third-party sites (§9.4). **One exception, the user's decision 2026-12-25:** the Worker reads where a short Google Maps link (`maps.app.goo.gl`) redirects, the redirect's Location header only (§7.3).
 5. Items tagged **[Verify]** are not confirmed. Test them, report results, and do not guess.
 6. If current Google documentation contradicts this spec, follow the documentation and tell the user which part changed.
 
@@ -390,6 +390,13 @@ When YouTube is playing but not assigned to a visible pane (another app is full 
 - The same tap also starts the route overview (§7.4) in the Map pane.
 - Expected flow on CarPlay: tap Navigate in JorGu → Google Maps starts guidance on the CarPlay screen → user taps the CarTV/AP TV icon to return → JorGu shows YouTube + route overview while Google Maps keeps speaking [Verify].
 - No Places Autocomplete in v1 (extra billed SKU); plain text destination is passed to Google Maps, which resolves it
+- **Paste** (user 2026-12-25: "a paste button like YouTube's"; "sometimes I put in a code"; "support all of it"): a Paste button beside "Where to?" (`navigator.clipboard.readText`, as the YouTube paste). What it takes, with no billed call (`placeInput.ts`):
+  - text / an address: as typed; text around a link is ignored (LINE copies a shared place as name + link);
+  - coordinates `13.7563, 100.5018`;
+  - Plus Codes (Open Location Code, decoded in JorGu from the published algorithm): full (`7P52QH5V+X2`) → its spot; short (`QH5V+X2`) → the nearest spot with that code to the car (or the default centre without a fix); short with a place after it (`8Q6R+2X Chiang Mai`) → passed on for Google to look up (the car may be far away) [Verify that the Routes API resolves compound codes];
+  - Google Maps links (`/maps/place/NAME/…!3d…!4d…`, `?q=`, `/search/`, `/dir/`, `/@lat,lng`, `maps.google.com/?q=`) and Apple Maps links (`?q=&ll=`): the name, at the place's own pin when the link has one;
+  - short Google Maps links (`maps.app.goo.gl/…`, `goo.gl/maps/…`; what Share in Google Maps gives): `GET /api/maps/expand?url=` — the Worker makes one GET to Google's short-link host with `redirect: manual` and returns the Location (a `consent.google.com` hop: its `continue` parameter). Body never read, nothing forwarded, only those hosts fetched, ≤ 3 hops, 5 s, 20 a minute per IP. Not an API, so it may stop working without notice: then "Couldn't find a place in this link · copy the place's name or address instead". Checked 2026-12-25 with `wrangler dev`: a real short link → `maps.google.com/?q=<name, address>&ftid=…` [Verify from Cloudflare's network after deploy].
+  - A destination with a known spot is kept as `Name @lat,lng` (`destination.ts`): the driver sees the name (route box, sheet, recent list, pin); the Routes API gets the point, Embed and Navigate in Google Maps get `lat,lng`. A pasted link is read at once and its name shown in the box before Show route.
 - Not in scope: turn-by-turn instructions or voice guidance inside the app (Google Maps Platform Terms §3.2.3(d), checked 2026-11-09).
 
 ### 7.4 Route overview [Proposal]

@@ -704,3 +704,54 @@ test('traffic bar: the blue car dot climbs the whole route; driven part faded, j
   await expect(bar).toHaveAttribute('data-progress', '0.33');
 });
 
+
+test('Paste in "Where to?" (user 2026-12-25): a map link goes to its exact spot by name; a short link is read by JorGu\'s server; no place = says so', async ({ page }) => {
+  await withLocation(page);
+  await page.context().grantPermissions(['geolocation', 'clipboard-read', 'clipboard-write']);
+  // Short links: JorGu's server reads where they point (mocked here; tests/worker/mapsLink.test.ts covers the server).
+  const asked: string[] = [];
+  await page.route('**/api/maps/expand?*', (r) => {
+    asked.push(new URL(r.request().url()).searchParams.get('url') ?? '');
+    return r.fulfill({ json: { url: 'https://maps.google.com/?q=Terminal+21+Asok&ftid=0x1:0x2&entry=gps' } });
+  });
+  await page.context().route(/^https:\/\/www\.google\.com\/maps\/dir\//, (r) => r.fulfill({ contentType: 'text/html', body: 'maps' }));
+  await openApp(page);
+  await expect.poll(async () => (await stub(page)).markers).toBe(1);
+  const clip = (s: string) => page.evaluate((t) => navigator.clipboard.writeText(t), s);
+
+  // As LINE copies a shared place: some text and a Google Maps link with the place's own pin.
+  await page.getByTestId('map-navigate').click();
+  await clip('ร้านนี้นะ https://www.google.com/maps/place/Central+World/@13.7466,100.5393,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d13.746612!4d100.539321');
+  await page.getByTestId('map-dest-paste').click();
+  await expect(page.getByTestId('map-dest-input')).toHaveValue('Central World');
+  await page.getByTestId('map-dest-go').click();
+  await expect(page.getByTestId('map-route')).toHaveAttribute('data-status', 'ready');
+  expect((await stub(page)).lastRoute).toMatchObject({ destination: { lat: 13.746612, lng: 100.539321 } });
+  await expect(page.getByTestId('map-route')).toHaveAttribute('title', /^Central World · /);
+  expect(asked).toEqual([]);
+  // The sheet's route card: the name, and Navigate in Google Maps goes to the same spot.
+  await page.getByTestId('map-navigate').click();
+  await expect(page.getByTestId('map-sheet-route')).toContainText('Central World');
+  expect(new URL((await page.getByTestId('map-sheet-navigate').getAttribute('href'))!).searchParams.get('destination')).toBe('13.746612,100.539321');
+
+  // A short link (Share in the Google Maps app): read through JorGu's server, shown by name.
+  await clip('https://maps.app.goo.gl/AbCd123?g_st=ic');
+  await page.getByTestId('map-dest-paste').click();
+  await expect(page.getByTestId('map-dest-input')).toHaveValue('Terminal 21 Asok');
+  expect(asked).toEqual(['https://maps.app.goo.gl/AbCd123?g_st=ic']);
+  await page.getByTestId('map-dest-go').click();
+  await expect.poll(async () => (await stub(page)).lastRoute?.destination).toBe('Terminal 21 Asok');
+
+  // Recent destinations show names; the Central World one keeps its exact spot.
+  await page.getByTestId('map-navigate').click();
+  await expect(page.getByTestId('map-recent-1')).toHaveText('Central World');
+  await page.getByTestId('map-recent-1').click();
+  await expect.poll(async () => (await stub(page)).lastRoute?.destination).toEqual({ lat: 13.746612, lng: 100.539321 });
+
+  // A link with no place in it: says so beside the box, the sheet stays open.
+  await page.getByTestId('map-navigate').click();
+  await clip('https://www.facebook.com/somecafe');
+  await page.getByTestId('map-dest-paste').click();
+  await expect(page.getByTestId('map-dest-error')).toContainText("Couldn't find a place in this link");
+  await expect(page.getByTestId('map-sheet')).toBeVisible();
+});

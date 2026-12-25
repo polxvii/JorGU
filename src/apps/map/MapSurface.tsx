@@ -14,6 +14,7 @@ import { kmh, useGeo } from './geo';
 import { CAR_SHIFT_MAX, attachMap, chooseRoute, endRoute, openChooser, recenter, refollow, setTraffic, shiftCar, showRouteOverview, useMapUi, zoomBy } from './mapController';
 import { exitFullscreen, switchFullscreen } from '../../shell/fullscreen';
 import { mapsNavigateUrl } from './navigate';
+import { destLabel, destQuery } from './destination';
 import { navigateInPlace } from '../web/webHistory';
 import { MAP_GAP, placeMapChrome, placePad } from './mapChrome';
 import { pathLength, remaining } from './routeMath';
@@ -34,7 +35,7 @@ function EmbedFrame({ rect }: { rect: Rect }) {
   const src = useMemo(() => {
     const here = pos ? `${pos.lat.toFixed(5)},${pos.lng.toFixed(5)}` : `${DEFAULT_CENTER.lat},${DEFAULT_CENTER.lng}`;
     if (route) {
-      const q = new URLSearchParams({ key: MAPS_KEY, origin: here, destination: route.destination, mode: 'driving' });
+      const q = new URLSearchParams({ key: MAPS_KEY, origin: here, destination: destQuery(route.destination), mode: 'driving' });
       if (avoid) q.set('avoid', avoid);
       return `https://www.google.com/maps/embed/v1/directions?${q}`;
     }
@@ -100,13 +101,13 @@ function RouteBox({ rect }: { rect: Rect }) {
       data-testid="map-route"
       data-status={route.status}
       data-at={at}
-      title={`${route.destination} · ${t('map.routeInfoMove')}`}
+      title={`${destLabel(route.destination)} · ${t('map.routeInfoMove')}`}
       onClick={() => setAt(at === 'top' ? 'bottom' : 'top')}
       className="absolute flex flex-col justify-center gap-0.5 rounded-2xl bg-surface/95 px-4 text-left shadow-[0_1px_4px_rgba(0,0,0,0.35)]"
       style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
     >
       {time && <span className="tabular block text-[28px] font-bold leading-none text-accent" data-testid="map-route-time">{time}</span>}
-      <span className="line-clamp-2 block text-[16px] font-semibold leading-tight text-text" data-testid="map-route-detail">{detail || route.destination}</span>
+      <span className="line-clamp-2 block text-[16px] font-semibold leading-tight text-text" data-testid="map-route-detail">{detail || destLabel(route.destination)}</span>
       {time && route.description && (
         <span className="block truncate text-[13px] leading-tight text-text-dim" data-testid="map-route-name">
           {t('map.routeVia', { via: route.description })}

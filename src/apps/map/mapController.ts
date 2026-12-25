@@ -5,6 +5,7 @@ import { useSettings } from '../../features/settings/settingsStore';
 import { useUi } from '../../features/settings/uiStore';
 import type { MessageKey } from '../../i18n';
 import { DEFAULT_CENTER, MAP_ID, mapsConfigured } from './config';
+import { destLabel, destTarget } from './destination';
 import { type Position, useGeo } from './geo';
 import { type GMap, type GMarker, type GLayer, type GPolyline, type MapsLibs, loadMaps, onMapsAuthFailure } from './mapsLoader';
 import { type Driven, NOT_DRIVEN, type TrafficSection, carryDriven, mergeAhead, routeFrom, sectionPlan, sectionsFromLegs, slowStretches } from './routeTraffic';
@@ -504,7 +505,7 @@ async function requestRoutes(origin: LL, destination: string): Promise<RouteOpti
     try {
       const { routes } = await libs.Route.computeRoutes({
         origin,
-        destination,
+        destination: destTarget(destination),
         travelMode: 'DRIVING',
         routingPreference: 'TRAFFIC_AWARE',
         computeAlternativeRoutes: true,
@@ -521,7 +522,7 @@ async function requestRoutes(origin: LL, destination: string): Promise<RouteOpti
   useMapUsage.getState().record('route');
   const { routes } = await libs.Route.computeRoutes({
     origin,
-    destination,
+    destination: destTarget(destination),
     travelMode: 'DRIVING',
     // TRAFFIC_UNAWARE keeps it in the Essentials SKU (traffic-aware is Pro).
     routingPreference: 'TRAFFIC_UNAWARE',
@@ -622,7 +623,7 @@ function applyChoice(i: number, fromCar = false): void {
   line = new libs.Polyline({ ...LINE_STYLE, path: o.path, map });
   const pin = document.createElement('div');
   pin.className = 'jg-map-dest';
-  destMarker = new libs.AdvancedMarkerElement({ map, position: o.path[o.path.length - 1], content: pin, title: r.destination });
+  destMarker = new libs.AdvancedMarkerElement({ map, position: o.path[o.path.length - 1], content: pin, title: destLabel(r.destination) });
   useMapUi.setState((s) =>
     s.route
       ? {

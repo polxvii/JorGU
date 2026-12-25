@@ -312,7 +312,9 @@ export const th: Partial<Record<MessageKey, string>> = {
   'library.recentClear': 'ล้างรายการล่าสุด',
 
   'map.whereTo': 'ไปไหนดี',
-  'map.destPlaceholder': 'สถานที่หรือที่อยู่',
+  'map.destPlaceholder': 'สถานที่ ที่อยู่ หรือลิงก์แผนที่',
+  'map.readingLink': 'กำลังอ่านลิงก์…',
+  'map.linkUnreadable': 'หาสถานที่จากลิงก์นี้ไม่ได้ · ลอง copy ชื่อหรือที่อยู่ของสถานที่มาแทน',
   'map.handoffHint': 'เส้นทางแสดงใน JorGu และแผนที่หมุนตามทางข้างหน้า ถ้าอยากได้เสียงนำทาง กด "นำทางด้วย Google Maps" (ที่นี่ หรือปุ่ม ↗ ในแถบปุ่มของแผนที่) แตะกล่องเวลาเพื่อย้ายขึ้นบน / ลงล่าง',
   'map.savedPlaces': 'สถานที่ที่บันทึก',
   'map.addPlace': 'เพิ่มสถานที่',

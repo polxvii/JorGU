@@ -309,7 +309,9 @@ export const en = {
   'library.recentClear': 'Clear Recently',
 
   'map.whereTo': 'Where to?',
-  'map.destPlaceholder': 'Place or address',
+  'map.destPlaceholder': 'Place, address or map link',
+  'map.readingLink': 'Reading the link…',
+  'map.linkUnreadable': "Couldn't find a place in this link · copy the place's name or address instead",
   'map.handoffHint': "The route shows here in JorGu and the map turns with the road ahead. For voice guidance, tap Navigate in Google Maps (here, or ↗ in the map's buttons). Tap the time box to move it top or bottom.",
   'map.savedPlaces': 'Saved places',
   'map.addPlace': 'Add a place',

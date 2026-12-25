@@ -1,7 +1,8 @@
 // "Where to?" (spec §7.3): type a destination or pick a saved place / recent one. "Show route" stays in JorGu:
 // the route is drawn on the live map (§7.4). Handing the trip to the Google Maps app (voice guidance) is a separate,
 // explicit button on the route card (user request 2026-11-11: searching must not jump to Google Maps).
-// Plain text is passed on as is: no Places Autocomplete (an extra billed SKU).
+// Plain text is passed on as is: no Places Autocomplete (an extra billed SKU). Paste (user 2026-12-25) also takes map
+// links, short links, Plus Codes and coordinates (placeInput.ts).
 import { type ReactNode, useState } from 'react';
 import { useSettings } from '../../features/settings/settingsStore';
 import { useUi } from '../../features/settings/uiStore';
@@ -9,8 +10,12 @@ import { useT } from '../../i18n';
 import { Icon } from '../../shell/Icon';
 import { Sheet } from '../../shell/Sheet';
 import type { Rect } from '../../shell/geometry';
+import { DEFAULT_CENTER } from './config';
+import { destLabel } from './destination';
+import { useGeo } from './geo';
 import { endRoute, startRoute, useMapUi } from './mapController';
 import { mapsNavigateUrl } from './navigate';
+import { expandShortLink, extractUrl, resolvePlaceInput } from './placeInput';
 import { MoveButtons, ReorderTitle } from '../../shell/Reorder';
 
 function useShowRoute() {
@@ -125,13 +130,54 @@ export function MapSheet({ rect }: { rect: Rect }) {
   const avoidAny = useSettings((s) => s.map.avoidTolls || s.map.avoidHighways);
   const [text, setText] = useState('');
   const dest = text.trim();
+  // A pasted link already read: its place, shown by name in the box (edited text drops it).
+  const [picked, setPicked] = useState<{ text: string; dest: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [linkError, setLinkError] = useState(false);
+  const canReadClipboard = typeof navigator.clipboard?.readText === 'function';
+  const resolve = async (raw: string): Promise<string | null> => {
+    setBusy(true);
+    setLinkError(false);
+    const pos = useGeo.getState().pos;
+    const r = await resolvePlaceInput(raw, pos ? { lat: pos.lat, lng: pos.lng } : DEFAULT_CENTER, expandShortLink);
+    setBusy(false);
+    if ('error' in r) {
+      setLinkError(true);
+      return null;
+    }
+    return r.dest;
+  };
+  const go = async (raw: string) => {
+    if (busy || !raw.trim()) return;
+    if (picked && picked.text === raw) return show(picked.dest);
+    const d = await resolve(raw);
+    if (d) show(d);
+  };
+  const paste = async () => {
+    let clip = '';
+    try {
+      clip = (await navigator.clipboard.readText()).trim();
+    } catch {
+      return; // not allowed: long-press the box to paste instead
+    }
+    if (!clip) return;
+    setText(clip);
+    setPicked(null);
+    setLinkError(false);
+    if (!extractUrl(clip)) return;
+    const d = await resolve(clip);
+    if (!d) return;
+    const label = destLabel(d);
+    setText(label);
+    setPicked({ text: label, dest: d });
+  };
   return (
     <Sheet rect={rect} title={t('map.whereTo')} testId="map-sheet">
       <div className="flex flex-col gap-2 pt-1">
         {route && (
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-bg p-2 pl-3" data-testid="map-sheet-route">
             <Icon name="navigate" size={22} className="shrink-0 text-accent" />
-            <span className="min-w-0 flex-1 truncate text-[16px] font-semibold">{route.destination}</span>
+            <span className="min-w-0 flex-1 truncate text-[16px] font-semibold">{destLabel(route.destination)}</span>
             <a
               href={mapsNavigateUrl(route.destination)}
               target="_blank"
@@ -151,7 +197,7 @@ export function MapSheet({ rect }: { rect: Rect }) {
           className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            show(dest);
+            void go(text);
           }}
         >
           <input
@@ -162,19 +208,44 @@ export function MapSheet({ rect }: { rect: Rect }) {
             value={text}
             placeholder={t('map.destPlaceholder')}
             aria-label={t('map.destPlaceholder')}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setLinkError(false);
+            }}
             className="min-h-14 min-w-0 flex-1 rounded-xl bg-bg px-3 text-[16px] text-text select-text"
           />
+          {canReadClipboard && (
+            <button
+              type="button"
+              data-testid="map-dest-paste"
+              onClick={() => void paste()}
+              disabled={busy}
+              className="flex min-h-14 shrink-0 items-center gap-1 rounded-xl bg-bg px-3 text-[15px] font-semibold text-text disabled:text-text-dim"
+            >
+              <Icon name="paste" size={22} />
+              {t('paste.fromClipboard')}
+            </button>
+          )}
           <button
             type="submit"
             data-testid="map-dest-go"
-            disabled={!dest}
+            disabled={!dest || busy}
             className="flex min-h-14 shrink-0 items-center gap-2 rounded-xl bg-accent px-4 text-[16px] font-semibold text-on-accent disabled:bg-bg disabled:text-text-dim"
           >
             <Icon name="navigate" size={22} />
             {t('map.showRouteBtn')}
           </button>
         </form>
+        {busy && (
+          <p className="px-1 text-[15px] text-text-dim" data-testid="map-dest-reading">
+            {t('map.readingLink')}
+          </p>
+        )}
+        {linkError && (
+          <p role="alert" className="px-1 text-[15px] text-warn" data-testid="map-dest-error">
+            {t('map.linkUnreadable')}
+          </p>
+        )}
         <div className="flex flex-wrap gap-2" data-testid="map-avoid">
           <AvoidChip what="avoidTolls" label={t('map.avoidTolls')} />
           <AvoidChip what="avoidHighways" label={t('map.avoidHighways')} />
@@ -186,7 +257,7 @@ export function MapSheet({ rect }: { rect: Rect }) {
         <ul className="flex flex-col gap-2" data-testid="map-places">
           {places.map((p, i) => (
             <li key={p.id} className="flex gap-1">
-              <Row testId={`map-place-${p.id}`} onClick={() => show(p.query)}>
+              <Row testId={`map-place-${p.id}`} onClick={() => void go(p.query)}>
                 <Icon name="star" size={20} className="shrink-0 text-accent" />
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{p.label}</span>
@@ -211,9 +282,9 @@ export function MapSheet({ rect }: { rect: Rect }) {
             <ul className="flex flex-col gap-2" data-testid="map-recent">
               {recent.map((d, i) => (
                 <li key={d} className="flex gap-1">
-                  <Row testId={`map-recent-${i}`} onClick={() => show(d)}>
+                  <Row testId={`map-recent-${i}`} onClick={() => void go(d)}>
                     <Icon name="navigate" size={20} className="shrink-0 text-text-dim" />
-                    <span className="truncate font-normal">{d}</span>
+                    <span className="truncate font-normal">{destLabel(d)}</span>
                   </Row>
                 </li>
               ))}

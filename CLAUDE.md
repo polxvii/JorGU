@@ -6,7 +6,7 @@ Dual-pane car dashboard PWA (landscape, right-hand-drive defaults). Full spec: `
 
 1. Follow `docs/SPEC.md`. If current Google/YouTube docs disagree, follow the docs and tell the user what changed.
 2. Build from scratch. Never copy code or assets from duoscreen.vercel.app or any repo claiming to clone it.
-3. Official Google/YouTube APIs only. No scraping, InnerTube/`youtubei`, Invidious/Piped, unofficial TTS endpoints, or proxies that strip framing headers.
+3. Official Google/YouTube APIs only. No scraping, InnerTube/`youtubei`, Invidious/Piped, unofficial TTS endpoints, or proxies that strip framing headers. One exception (user, 2026-12-25): `/api/maps/expand` reads where a short Google Maps link redirects (Location header only, §7.3).
 4. YouTube player rules (§3.9) are binding:
    - Nothing may overlap or hide a playing player (no headers, toasts, sheets, edge strips, drag ghosts over its rectangle).
    - Mini player ≥ 356×200; YouTube pane never narrower than 356 px.
